@@ -1,0 +1,11 @@
+export { createFakeVerifier } from './fake-verifier.js';
+export type { FakeVerifier, IssueOptions } from './fake-verifier.js';
+export { FakeCredentialStore } from './fake-credential-store.js';
+export type { CredentialStoreCall } from './fake-credential-store.js';
+export { FakeLinkStateSigner } from './fake-link-signer.js';
+export { createCapturingLogger } from './capturing-logger.js';
+export type { CapturingLogger, LogEntry } from './capturing-logger.js';
+export { fakeBackend } from './fake-backend.js';
+export type { FakeBackendCall } from './fake-backend.js';
+export { createTestClient } from './test-client.js';
+export type { TestClient, TestClientOptions, TestUser, ToolOutcome } from './test-client.js';

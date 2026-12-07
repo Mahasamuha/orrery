@@ -1,0 +1,251 @@
+import { TokenValidationError } from '@mahasamuha/asterism-verify';
+import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import { defineModule } from '../manifest.js';
+import { OrreryModule } from '../module.js';
+import { OrreryTool } from '../tool.js';
+import type { ScopeDefinition, ToolContext } from '../types.js';
+import {
+  FakeCredentialStore,
+  FakeLinkStateSigner,
+  createCapturingLogger,
+  createFakeVerifier,
+  createTestClient,
+  fakeBackend,
+} from './index.js';
+
+interface NotesBackend {
+  list(): string[];
+  add(text: string, color: string): void;
+  remove(id: string): void;
+}
+
+const stub = fakeBackend<NotesBackend>({
+  list: () => ['a', 'b'],
+  add: () => undefined,
+});
+
+class NotesModule extends OrreryModule<NotesBackend> {
+  readonly name = 'notes';
+  readonly displayName = 'Notes';
+  readonly scopes: readonly ScopeDefinition[] = [
+    { name: 'notes.read', description: 'read notes' },
+    { name: 'notes.write', description: 'write notes' },
+  ];
+
+  createBackendClient(): NotesBackend {
+    return stub;
+  }
+}
+
+type Ctx = ToolContext<NotesBackend>;
+
+class ListNotes extends OrreryTool<z.ZodObject<Record<string, never>>, NotesBackend> {
+  readonly name = 'list_notes';
+  readonly description = 'list notes';
+  readonly input = z.object({});
+  readonly requiredScopes = ['notes.read'];
+
+  async execute(_input: unknown, ctx: Ctx): Promise<unknown> {
+    return (await ctx.backend()).list().join(',');
+  }
+}
+
+class AddNote extends OrreryTool<
+  z.ZodObject<{ text: z.ZodString; color: z.ZodEnum<{ red: 'red'; blue: 'blue' }> }>,
+  NotesBackend
+> {
+  readonly name = 'add_note';
+  readonly description = 'add a note';
+  readonly input = z.object({ text: z.string(), color: z.enum(['red', 'blue']) });
+  readonly requiredScopes = ['notes.write'];
+
+  async execute(input: { text: string; color: string }, ctx: Ctx): Promise<unknown> {
+    (await ctx.backend()).add(input.text, input.color);
+    return 'added';
+  }
+}
+
+class Remove extends OrreryTool<z.ZodObject<Record<string, never>>, NotesBackend> {
+  readonly name = 'remove_note';
+  readonly description = 'calls an unstubbed backend method';
+  readonly input = z.object({});
+  readonly requiredScopes = ['notes.write'];
+
+  async execute(_input: unknown, ctx: Ctx): Promise<unknown> {
+    (await ctx.backend()).remove('x');
+    return 'removed';
+  }
+}
+
+class Whoami extends OrreryTool<z.ZodObject<Record<string, never>>, NotesBackend> {
+  readonly name = 'whoami';
+  readonly description = 'returns the caller';
+  readonly input = z.object({});
+  readonly requiredScopes: readonly string[] = [];
+  override readonly needsCredential = false;
+
+  execute(_input: unknown, ctx: Ctx): Promise<unknown> {
+    return Promise.resolve(ctx.user.sub);
+  }
+}
+
+const manifest = defineModule({
+  module: NotesModule,
+  tools: [ListNotes, AddNote, Remove, Whoami],
+});
+
+const credential = { secret: 's3cret' };
+
+describe('createTestClient', () => {
+  it('calls a tool through a seeded credential store and a fake backend', async () => {
+    const credentials = new FakeCredentialStore();
+    credentials.seed('test-user', credential);
+    const client = createTestClient(manifest, { credentials });
+    const before = stub.calls.length;
+
+    const out = await client.callTool('list_notes');
+    expect(out).toMatchObject({ kind: 'result', isError: false, text: 'a,b' });
+    expect(credentials.calls).toEqual([{ op: 'get', sub: 'test-user' }]);
+    expect(stub.calls.slice(before)).toEqual([{ method: 'list', args: [] }]);
+    await client.close();
+  });
+
+  it('renders LinkRequired with the fake signer URL for an unlinked user', async () => {
+    const client = createTestClient(manifest);
+    const out = await client.callTool('list_notes');
+    expect(out.kind).toBe('result');
+    if (out.kind !== 'result') return;
+    expect(out.isError).toBe(true);
+    expect(out.text).toContain('https://link.test/link?state=fake-test-user');
+    expect(client.linkSigner).toBeInstanceOf(FakeLinkStateSigner);
+    await client.close();
+  });
+
+  it('returns a protocol error with the rewritten message for invalid args', async () => {
+    const client = createTestClient(manifest);
+    const out = await client.callTool('add_note', { text: 'x', color: 'green' });
+    expect(out.kind).toBe('protocol-error');
+    if (out.kind !== 'protocol-error') return;
+    expect(out.message).toContain('Invalid arguments for tool "add_note":');
+    expect(out.message).toContain('- color:');
+    await client.close();
+  });
+
+  it('hides and refuses tools outside the user scopes via asUser', async () => {
+    const client = createTestClient(manifest);
+    const reader = client.asUser({ sub: 'reader', scopes: ['notes.read'] });
+
+    const names = (await reader.listTools()).map((t) => t.name);
+    expect(names).toContain('list_notes');
+    expect(names).not.toContain('add_note');
+    expect((await client.listTools()).map((t) => t.name)).toContain('add_note');
+
+    const out = await reader.callTool('add_note', { text: 'x', color: 'red' });
+    expect(out.kind).toBe('protocol-error');
+    await client.close();
+  });
+
+  it('whoami reflects the asUser sub, claims and client id', async () => {
+    const client = createTestClient(manifest);
+    expect(await client.callTool('whoami')).toMatchObject({ text: 'test-user' });
+    const other = client.asUser({ sub: 'someone-else', claims: { email: 'a@b.c' } });
+    expect(await other.callTool('whoami')).toMatchObject({ text: 'someone-else' });
+    await client.close();
+  });
+
+  it('keeps the unstubbed-method message in logs, not in the rendered text', async () => {
+    const credentials = new FakeCredentialStore();
+    credentials.seed('test-user', credential);
+    const client = createTestClient(manifest, { credentials });
+    const out = await client.callTool('remove_note');
+    expect(out.kind).toBe('result');
+    if (out.kind !== 'result') return;
+    expect(out.isError).toBe(true);
+    expect(out.text).toMatch(/Notes/);
+    expect(out.text).not.toContain('not stubbed');
+    expect(client.logs.dump()).toContain('fakeBackend: \\"remove\\" is not stubbed');
+    await client.close();
+  });
+
+  it('renders credential store failures as InternalError', async () => {
+    const credentials = new FakeCredentialStore();
+    credentials.failNextWith(new Error('valkey exploded'));
+    const client = createTestClient(manifest, { credentials });
+    const out = await client.callTool('list_notes');
+    expect(out.kind).toBe('result');
+    if (out.kind !== 'result') return;
+    expect(out.isError).toBe(true);
+    expect(out.text).not.toContain('valkey exploded');
+    expect(client.logs.dump()).toContain('valkey exploded');
+    await client.close();
+  });
+});
+
+describe('fakeBackend', () => {
+  it('records stubbed calls and throws for unstubbed ones', () => {
+    const b = fakeBackend<NotesBackend>({ list: () => ['x'] });
+    expect(b.list()).toEqual(['x']);
+    expect(b.calls).toEqual([{ method: 'list', args: [] }]);
+    expect(() => {
+      b.remove('1');
+    }).toThrow('fakeBackend: "remove" is not stubbed');
+  });
+});
+
+describe('createFakeVerifier', () => {
+  it('verifies issued tokens into a Principal', async () => {
+    const v = createFakeVerifier();
+    const token = v.issue({ sub: 'u1', scopes: ['a'], clientId: 'c', claims: { email: 'e' } });
+    const p = await v.verify(token);
+    expect(p).toMatchObject({
+      subject: 'u1',
+      clientId: 'c',
+      scopes: ['a'],
+      claims: { email: 'e' },
+    });
+    expect(p.expiresAt.getTime()).toBeGreaterThan(Date.now());
+    expect(v.verifyCalls).toEqual([token]);
+  });
+
+  it('rejects unknown, revoked and expired tokens with the right reasons', async () => {
+    const v = createFakeVerifier();
+    await expect(v.verify('nope')).rejects.toMatchObject({ reason: 'invalid_signature' });
+    const revoked = v.issue({ sub: 'u' });
+    v.revoke(revoked);
+    await expect(v.verify(revoked)).rejects.toBeInstanceOf(TokenValidationError);
+    await expect(v.verify(revoked)).rejects.toMatchObject({ reason: 'invalid_signature' });
+    const expired = v.issue({ sub: 'u', expiresInSeconds: -1 });
+    await expect(v.verify(expired)).rejects.toMatchObject({ reason: 'expired' });
+  });
+
+  it('failWith affects only the next call', async () => {
+    const v = createFakeVerifier();
+    const token = v.issue({ sub: 'u' });
+    v.failWith('jwks_unavailable');
+    await expect(v.verify(token)).rejects.toMatchObject({ reason: 'jwks_unavailable' });
+    await expect(v.verify(token)).resolves.toMatchObject({ subject: 'u' });
+  });
+});
+
+describe('FakeLinkStateSigner', () => {
+  it('encodes the sub and records issued URLs', async () => {
+    const s = new FakeLinkStateSigner('https://x.test/l');
+    expect(await s.issueLinkUrl('a b')).toBe('https://x.test/l?state=fake-a%20b');
+    expect(s.issued).toEqual(['https://x.test/l?state=fake-a%20b']);
+  });
+});
+
+describe('createCapturingLogger', () => {
+  it('merges child bindings into entry fields', () => {
+    const capture = createCapturingLogger();
+    const { logger, entries } = capture;
+    logger.child({ module: 'm' }).child({ tool: 't' }).info({ extra: 1 }, 'hello');
+    logger.warn({}, 'root');
+    expect(entries).toEqual([
+      { level: 'info', msg: 'hello', fields: { module: 'm', tool: 't', extra: 1 } },
+      { level: 'warn', msg: 'root', fields: {} },
+    ]);
+    expect(capture.dump()).toContain('"msg":"hello"');
+  });
+});

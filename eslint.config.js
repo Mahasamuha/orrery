@@ -26,6 +26,24 @@ export default tseslint.config(
     },
   },
   {
+    // Production code never imports the test harness.
+    files: ['**/*.ts'],
+    ignores: ['**/*.test.ts', '**/testing/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['**/testing', '**/testing/**', '@mahasamuha/orrery-kit/testing'],
+              message: 'The test harness is for tests only.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ['**/*.test.ts', '**/testing/**'],
     rules: {
       '@typescript-eslint/no-non-null-assertion': 'off',

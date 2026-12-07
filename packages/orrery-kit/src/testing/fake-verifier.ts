@@ -1,0 +1,83 @@
+import { TokenValidationError } from '@mahasamuha/asterism-verify';
+import type { Principal, TokenValidationReason, Verifier } from '@mahasamuha/asterism-verify';
+
+export interface IssueOptions {
+  sub: string;
+  scopes?: readonly string[];
+  clientId?: string;
+  claims?: Record<string, unknown>;
+  /** Default 3600. Zero or negative issues an already-expired token. */
+  expiresInSeconds?: number;
+}
+
+/**
+ * In-memory stand-in for asterism-verify's Verifier. Pass it to
+ * `createAsterismAuth({ ..., verifier })` for real-HTTP auth tests.
+ */
+export interface FakeVerifier extends Verifier {
+  /** Returns an opaque token that this verifier will accept until it expires or is revoked. */
+  issue(opts: IssueOptions): string;
+  /** Makes the token fail with `invalid_signature`, as an unknown token would. */
+  revoke(token: string): void;
+  /** Makes the next verify() call throw a TokenValidationError with this reason. */
+  failWith(reason: TokenValidationReason): void;
+  /** Every token passed to verify(), in order. */
+  readonly verifyCalls: readonly string[];
+}
+
+interface Issued {
+  readonly principal: Principal;
+}
+
+export function createFakeVerifier(): FakeVerifier {
+  const issued = new Map<string, Issued>();
+  const verifyCalls: string[] = [];
+  let nextFailure: TokenValidationReason | undefined;
+  let counter = 0;
+
+  return {
+    verifyCalls,
+    issue(opts) {
+      counter += 1;
+      const token = `fake-token-${String(counter)}`;
+      issued.set(token, {
+        principal: {
+          subject: opts.sub,
+          clientId: opts.clientId ?? 'test-client',
+          scopes: [...(opts.scopes ?? [])],
+          expiresAt: new Date(Date.now() + (opts.expiresInSeconds ?? 3600) * 1000),
+          claims: { ...opts.claims },
+        },
+      });
+      return token;
+    },
+    revoke(token) {
+      issued.delete(token);
+    },
+    failWith(reason) {
+      nextFailure = reason;
+    },
+    // eslint-disable-next-line @typescript-eslint/require-await
+    async verify(token) {
+      verifyCalls.push(token);
+      if (nextFailure !== undefined) {
+        const reason = nextFailure;
+        nextFailure = undefined;
+        throw new TokenValidationError(reason, `fake verifier forced failure: ${reason}`);
+      }
+      const entry = issued.get(token);
+      if (entry === undefined) {
+        throw new TokenValidationError(
+          'invalid_signature',
+          'fake verifier: unknown or revoked token',
+        );
+      }
+      if (entry.principal.expiresAt.getTime() <= Date.now()) {
+        throw new TokenValidationError('expired', 'fake verifier: token expired');
+      }
+      const { principal } = entry;
+      // Fresh copies per call, like the real verifier.
+      return { ...principal, scopes: [...principal.scopes], claims: { ...principal.claims } };
+    },
+  };
+}
