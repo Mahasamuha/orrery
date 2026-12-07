@@ -20,3 +20,18 @@ export type { AsterismAuthOptions } from './auth/asterism.js';
 export { ConfigError, parseRuntimeConfig } from './config.js';
 export { createLogger } from './logging.js';
 export type * from './types.js';
+export type { KvClient, KvConnectionOptions } from './valkey/kv.js';
+export { connectKv } from './valkey/node-redis-client.js';
+export { ValkeyWorkerRegistry, workerServerKey } from './valkey/worker-registry.js';
+export { SealedCredentialStore, credentialKey } from './valkey/credential-store.js';
+export { openModulePorts } from './valkey/module-ports.js';
+export type { ModulePorts, ModulePortsDeps } from './valkey/module-ports.js';
+export { SealError, seal, unseal } from './crypto/seal.js';
+export type { SealErrorReason } from './crypto/seal.js';
+export {
+  generateKeyPair,
+  encodePrivateKey,
+  loadKeyPairFromFile,
+  publicKeyFingerprint,
+} from './crypto/keys.js';
+export type { SealKeyPair } from './crypto/types.js';

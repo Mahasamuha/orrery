@@ -1,4 +1,4 @@
-import type { ModuleRuntimeConfig, OrreryRuntimeConfig } from './types.js';
+import type { ModuleRuntimeConfig, ModuleValkeyConfig, OrreryRuntimeConfig } from './types.js';
 
 export class ConfigError extends Error {
   readonly problems: readonly string[];
@@ -29,12 +29,73 @@ function parseHttpUrl(value: string): URL | undefined {
   }
 }
 
+/** Never echoes the value: a Valkey URL may carry credentials. */
+function parseValkeyUrl(raw: string, problems: string[]): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    problems.push('ORRERY_VALKEY_URL must be an absolute redis:// or rediss:// URL');
+    return undefined;
+  }
+  if (url.protocol !== 'redis:' && url.protocol !== 'rediss:') {
+    problems.push('ORRERY_VALKEY_URL must use the redis:// or rediss:// scheme');
+    return undefined;
+  }
+  if (url.username !== '' || url.password !== '') {
+    problems.push(
+      'ORRERY_VALKEY_URL must not contain credentials: set ORRERY_<MODULE>_VALKEY_USER and ORRERY_<MODULE>_VALKEY_PASSWORD(_FILE) instead',
+    );
+    return undefined;
+  }
+  return raw;
+}
+
+function parseModuleValkey(
+  prefix: string,
+  env: Env,
+  problems: string[],
+): ModuleValkeyConfig | undefined {
+  const before = problems.length;
+  const username = env[`${prefix}VALKEY_USER`]?.trim();
+  if (!username) problems.push(`${prefix}VALKEY_USER is required when ORRERY_VALKEY_URL is set`);
+
+  const passwordFile = env[`${prefix}VALKEY_PASSWORD_FILE`]?.trim();
+  const passwordValue = env[`${prefix}VALKEY_PASSWORD`];
+  let password: ModuleValkeyConfig['password'] | undefined;
+  if (passwordFile && passwordValue) {
+    problems.push(
+      `${prefix}VALKEY_PASSWORD_FILE and ${prefix}VALKEY_PASSWORD are mutually exclusive`,
+    );
+  } else if (passwordFile) {
+    password = { file: passwordFile };
+  } else if (passwordValue) {
+    password = { value: passwordValue };
+  } else {
+    problems.push(
+      `${prefix}VALKEY_PASSWORD_FILE or ${prefix}VALKEY_PASSWORD is required when ORRERY_VALKEY_URL is set`,
+    );
+  }
+
+  const sealKeyFile = env[`${prefix}SEAL_KEY_FILE`]?.trim();
+  if (!sealKeyFile)
+    problems.push(`${prefix}SEAL_KEY_FILE is required when ORRERY_VALKEY_URL is set`);
+
+  if (problems.length > before || !username || !password || !sealKeyFile) return undefined;
+  return { username, password, sealKeyFile };
+}
+
 /** `my-mod` -> `ORRERY_MY_MOD_` */
 function envPrefix(name: string): string {
   return `ORRERY_${name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_`;
 }
 
-function parseModule(name: string, env: Env, problems: string[]): ModuleRuntimeConfig | undefined {
+function parseModule(
+  name: string,
+  env: Env,
+  problems: string[],
+  valkeyEnabled: boolean,
+): ModuleRuntimeConfig | undefined {
   const prefix = envPrefix(name);
   const before = problems.length;
 
@@ -81,8 +142,10 @@ function parseModule(name: string, env: Env, problems: string[]): ModuleRuntimeC
 
   const audience = env[`${prefix}AUDIENCE`]?.trim() || `${publicUrl}${mcpPath}`;
 
+  const valkey = valkeyEnabled ? parseModuleValkey(prefix, env, problems) : undefined;
+
   if (problems.length > before) return undefined;
-  return { name, port, host, publicUrl, audience, mcpPath };
+  return { name, port, host, publicUrl, audience, mcpPath, ...(valkey ? { valkey } : {}) };
 }
 
 export function parseRuntimeConfig(env: Env, available: readonly string[]): OrreryRuntimeConfig {
@@ -132,11 +195,15 @@ export function parseRuntimeConfig(env: Env, available: readonly string[]): Orre
     }
   }
 
+  const valkeyRaw = env['ORRERY_VALKEY_URL']?.trim();
+  const valkeyUrl = valkeyRaw ? parseValkeyUrl(valkeyRaw, problems) : undefined;
+  const valkeyEnabled = valkeyRaw !== undefined && valkeyRaw !== '';
+
   const modules: ModuleRuntimeConfig[] = [];
   const portOwners = new Map<number, string>();
   for (const name of names) {
     if (!available.includes(name)) continue;
-    const mod = parseModule(name, env, problems);
+    const mod = parseModule(name, env, problems, valkeyEnabled);
     if (!mod) continue;
     const owner = portOwners.get(mod.port);
     if (owner !== undefined) {
@@ -150,5 +217,5 @@ export function parseRuntimeConfig(env: Env, available: readonly string[]): Orre
   }
 
   if (problems.length > 0) throw new ConfigError(problems);
-  return { asterismIssuer, modules, logLevel };
+  return { asterismIssuer, ...(valkeyUrl ? { valkeyUrl } : {}), modules, logLevel };
 }

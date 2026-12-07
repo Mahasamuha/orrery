@@ -1,0 +1,92 @@
+/**
+ * Per-module Valkey-backed ports. Each module connects with its OWN ACL user and its own seal
+ * key, so one module's credentials cannot read another's.
+ */
+import { readFile } from 'node:fs/promises';
+import { loadKeyPairFromFile, publicKeyFingerprint } from '../crypto/keys.js';
+import type {
+  CredentialStore,
+  ModuleRuntimeConfig,
+  ModuleValkeyConfig,
+  OrreryLogger,
+  WorkerRegistry,
+} from '../types.js';
+import { SealedCredentialStore } from './credential-store.js';
+import type { KvClient } from './kv.js';
+import { connectKv } from './node-redis-client.js';
+import { ValkeyWorkerRegistry } from './worker-registry.js';
+
+export interface ModulePorts {
+  readonly credentials: CredentialStore;
+  readonly registry: WorkerRegistry;
+  close(): Promise<void>;
+}
+
+export interface ModulePortsDeps {
+  readonly connect?: typeof connectKv;
+  readonly loadKeys?: typeof loadKeyPairFromFile;
+  /** Reads password files. Default: fs/promises readFile as utf8. */
+  readonly readFile?: (path: string) => Promise<string>;
+}
+
+async function resolvePassword(
+  password: ModuleValkeyConfig['password'],
+  read: (path: string) => Promise<string>,
+): Promise<string> {
+  if ('value' in password) return password.value;
+  try {
+    return (await read(password.file)).replace(/[\r\n]+$/, '');
+  } catch (err) {
+    // Path only, never content.
+    throw new Error(`could not read Valkey password file ${password.file}`, { cause: err });
+  }
+}
+
+export async function openModulePorts(
+  valkeyUrl: string,
+  module: ModuleRuntimeConfig & { valkey: ModuleValkeyConfig },
+  log: OrreryLogger,
+  deps: ModulePortsDeps = {},
+): Promise<ModulePorts> {
+  const connect = deps.connect ?? connectKv;
+  const loadKeys = deps.loadKeys ?? loadKeyPairFromFile;
+  const read = deps.readFile ?? ((path: string): Promise<string> => readFile(path, 'utf8'));
+  const { name, valkey } = module;
+
+  const password = await resolvePassword(valkey.password, read);
+  const keys = await loadKeys(valkey.sealKeyFile, {
+    onInsecurePermissions: (mode) => {
+      log.warn(
+        { module: name, path: valkey.sealKeyFile, mode: mode.toString(8) },
+        'seal key file is group/world readable',
+      );
+    },
+  });
+  log.info(
+    { module: name, sealKeyFingerprint: publicKeyFingerprint(keys.publicKey) },
+    'seal key loaded',
+  );
+
+  const kv: KvClient = await connect(
+    { url: valkeyUrl, username: valkey.username, password, clientName: `orrery-${name}` },
+    { log },
+  );
+  try {
+    await kv.ping();
+    const registry = new ValkeyWorkerRegistry(kv, log);
+    const credentials = new SealedCredentialStore({ kv, module: name, keys, log });
+    let closing: Promise<void> | undefined;
+    return {
+      credentials,
+      registry,
+      close: () => (closing ??= kv.close()),
+    };
+  } catch (err) {
+    try {
+      await kv.close();
+    } catch {
+      // The original failure is the one worth reporting.
+    }
+    throw err;
+  }
+}

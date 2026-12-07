@@ -1,0 +1,128 @@
+import { unseal, seal } from '../crypto/seal.js';
+import type { SealKeyPair } from '../crypto/types.js';
+import type { BackendCredential, CredentialStore, OrreryLogger } from '../types.js';
+import type { KvClient } from './kv.js';
+
+export interface SealedCredentialStoreOptions {
+  readonly kv: KvClient;
+  readonly module: string;
+  readonly keys: SealKeyPair;
+  readonly log: OrreryLogger;
+  readonly now?: () => Date;
+}
+
+/** `<module>:cred:<base64url(sub)>` (no padding). */
+export function credentialKey(module: string, sub: string): string {
+  if (sub === '') {
+    throw new Error('credential sub must not be empty');
+  }
+  return `${module}:cred:${Buffer.from(sub, 'utf8').toString('base64url')}`;
+}
+
+interface Stored {
+  v: 1;
+  secret: string;
+  expiresAt?: string;
+  metadata?: Record<string, unknown>;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/** Strict shape check. Throws messages that never include values. */
+function parseStored(json: string): BackendCredential {
+  const raw: unknown = JSON.parse(json);
+  if (!isPlainObject(raw)) throw new Error('stored credential is not an object');
+  if (raw['v'] !== 1) throw new Error('unsupported stored credential version');
+  const secret = raw['secret'];
+  if (typeof secret !== 'string' || secret === '') {
+    throw new Error('stored credential has no secret');
+  }
+  const out: { secret: string; expiresAt?: Date; metadata?: Record<string, unknown> } = {
+    secret,
+  };
+  const expiresAt = raw['expiresAt'];
+  if (expiresAt !== undefined) {
+    const date = typeof expiresAt === 'string' ? new Date(expiresAt) : undefined;
+    if (date === undefined || Number.isNaN(date.getTime())) {
+      throw new Error('stored credential has invalid expiresAt');
+    }
+    out.expiresAt = date;
+  }
+  const metadata = raw['metadata'];
+  if (metadata !== undefined) {
+    if (!isPlainObject(metadata)) throw new Error('stored credential has invalid metadata');
+    out.metadata = metadata;
+  }
+  return out;
+}
+
+export class SealedCredentialStore implements CredentialStore {
+  private readonly kv: KvClient;
+  private readonly module: string;
+  private readonly keys: SealKeyPair;
+  private readonly log: OrreryLogger;
+  private readonly now: () => Date;
+
+  constructor(opts: SealedCredentialStoreOptions) {
+    this.kv = opts.kv;
+    this.module = opts.module;
+    this.keys = opts.keys;
+    this.log = opts.log;
+    this.now = opts.now ?? ((): Date => new Date());
+  }
+
+  async get(sub: string): Promise<BackendCredential | undefined> {
+    const key = credentialKey(this.module, sub);
+    let stored: string | undefined;
+    try {
+      stored = await this.kv.get(key);
+    } catch (cause) {
+      throw new Error('credential store unavailable', { cause });
+    }
+    if (stored === undefined) return undefined;
+
+    let credential: BackendCredential;
+    try {
+      credential = parseStored(await unseal(stored, this.keys));
+    } catch (cause) {
+      throw new Error('stored credential could not be read', { cause });
+    }
+
+    if (credential.expiresAt !== undefined && credential.expiresAt <= this.now()) {
+      this.log.info(
+        { module: this.module, sub, expiredAt: credential.expiresAt.toISOString() },
+        'credential expired; treating as not linked',
+      );
+      return undefined;
+    }
+    return credential;
+  }
+
+  async put(sub: string, credential: BackendCredential): Promise<void> {
+    const key = credentialKey(this.module, sub);
+    const body: Stored = { v: 1, secret: credential.secret };
+    if (credential.expiresAt !== undefined) body.expiresAt = credential.expiresAt.toISOString();
+    if (credential.metadata !== undefined) body.metadata = { ...credential.metadata };
+    const sealed = await seal(JSON.stringify(body), this.keys.publicKey);
+    try {
+      await this.kv.set(key, sealed);
+    } catch (cause) {
+      throw new Error('credential store unavailable', { cause });
+    }
+    this.log.info({ module: this.module, op: 'put', sub }, 'credential stored');
+  }
+
+  async delete(sub: string): Promise<void> {
+    const key = credentialKey(this.module, sub);
+    try {
+      await this.kv.del(key);
+    } catch (cause) {
+      throw new Error('credential store unavailable', { cause });
+    }
+    this.log.info({ module: this.module, op: 'delete', sub }, 'credential deleted');
+  }
+}

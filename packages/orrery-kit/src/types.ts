@@ -135,11 +135,26 @@ export interface ModuleRuntimeConfig {
   readonly audience: string;
   /** MCP endpoint path. Default `/mcp`. */
   readonly mcpPath: string;
+  /** Present iff ORRERY_VALKEY_URL is set (then required for every selected module). */
+  readonly valkey?: ModuleValkeyConfig;
+}
+
+/** Per-module Valkey identity and sealing key. Secrets are referenced by file, never inlined. */
+export interface ModuleValkeyConfig {
+  /** ORRERY_<NAME>_VALKEY_USER (the module's ACL user). */
+  readonly username: string;
+  /** ORRERY_<NAME>_VALKEY_PASSWORD_FILE (Docker secret), or the password itself from
+   *  ORRERY_<NAME>_VALKEY_PASSWORD for local dev. Exactly one is set. */
+  readonly password: { readonly file: string } | { readonly value: string };
+  /** ORRERY_<NAME>_SEAL_KEY_FILE: base64 X25519 private key (Docker secret). */
+  readonly sealKeyFile: string;
 }
 
 export interface OrreryRuntimeConfig {
   /** Asterism issuer URL. */
   readonly asterismIssuer: string;
+  /** ORRERY_VALKEY_URL, e.g. redis://valkey:6379. Unset: stub ports are used (local dev). */
+  readonly valkeyUrl?: string;
   /** Modules selected by ORRERY_MODULES, in order given. */
   readonly modules: readonly ModuleRuntimeConfig[];
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';

@@ -171,3 +171,87 @@ describe('parseRuntimeConfig', () => {
     expect(e.message.split('\n')).toHaveLength(e.problems.length + 1);
   });
 });
+
+describe('parseRuntimeConfig valkey', () => {
+  const valkeyEnv = {
+    ...base,
+    ORRERY_VALKEY_URL: 'rediss://valkey:6379',
+    ORRERY_TASKS_VALKEY_USER: 'tasks',
+    ORRERY_TASKS_VALKEY_PASSWORD_FILE: '/run/secrets/tasks_pw',
+    ORRERY_TASKS_SEAL_KEY_FILE: '/run/secrets/tasks_seal',
+    ORRERY_CALENDAR_VALKEY_USER: 'calendar',
+    ORRERY_CALENDAR_VALKEY_PASSWORD: 'hunter2-secret',
+    ORRERY_CALENDAR_SEAL_KEY_FILE: '/run/secrets/cal_seal',
+  };
+
+  it('ignores per-module valkey vars when the URL is unset', () => {
+    const cfg = parseRuntimeConfig(
+      { ...base, ORRERY_TASKS_VALKEY_USER: 'x', ORRERY_TASKS_VALKEY_PASSWORD: 'a' },
+      available,
+    );
+    expect(cfg.valkeyUrl).toBeUndefined();
+    expect(cfg.modules.every((m) => m.valkey === undefined)).toBe(true);
+    expect('valkeyUrl' in cfg).toBe(false);
+  });
+
+  it('builds per-module valkey config', () => {
+    const cfg = parseRuntimeConfig(valkeyEnv, available);
+    expect(cfg.valkeyUrl).toBe('rediss://valkey:6379');
+    expect(cfg.modules[0]?.valkey).toEqual({
+      username: 'tasks',
+      password: { file: '/run/secrets/tasks_pw' },
+      sealKeyFile: '/run/secrets/tasks_seal',
+    });
+    expect(cfg.modules[1]?.valkey).toEqual({
+      username: 'calendar',
+      password: { value: 'hunter2-secret' },
+      sealKeyFile: '/run/secrets/cal_seal',
+    });
+  });
+
+  it('rejects a non-redis scheme and an unparseable URL', () => {
+    expect(problemsFor({ ...valkeyEnv, ORRERY_VALKEY_URL: 'http://valkey:6379' })).toEqual([
+      expect.stringContaining('redis:// or rediss://'),
+    ]);
+    expect(problemsFor({ ...valkeyEnv, ORRERY_VALKEY_URL: 'not a url' })).toEqual([
+      expect.stringContaining('absolute'),
+    ]);
+  });
+
+  it('rejects userinfo without echoing it', () => {
+    const problems = problemsFor({
+      ...valkeyEnv,
+      ORRERY_VALKEY_URL: 'redis://admin:s3cretpw@valkey:6379',
+    });
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('credentials');
+    expect(problems.join('\n')).not.toContain('s3cretpw');
+    expect(problems.join('\n')).not.toContain('admin');
+  });
+
+  it('requires user, password and seal key for every selected module', () => {
+    const problems = problemsFor({
+      ...base,
+      ORRERY_VALKEY_URL: 'redis://valkey:6379',
+    });
+    expect(problems).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('ORRERY_TASKS_VALKEY_USER'),
+        expect.stringContaining('ORRERY_TASKS_VALKEY_PASSWORD_FILE or'),
+        expect.stringContaining('ORRERY_TASKS_SEAL_KEY_FILE'),
+        expect.stringContaining('ORRERY_CALENDAR_VALKEY_USER'),
+        expect.stringContaining('ORRERY_CALENDAR_SEAL_KEY_FILE'),
+      ]),
+    );
+    expect(problems).toHaveLength(6);
+  });
+
+  it('rejects both password sources without echoing the password', () => {
+    const problems = problemsFor({
+      ...valkeyEnv,
+      ORRERY_TASKS_VALKEY_PASSWORD: 'leaky-password',
+    });
+    expect(problems).toEqual([expect.stringContaining('mutually exclusive')]);
+    expect(problems.join('\n')).not.toContain('leaky-password');
+  });
+});
