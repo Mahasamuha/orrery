@@ -25,7 +25,7 @@ export interface RedisLikeOptions {
   password: string;
   name: string;
   RESP: 3;
-  socket: { reconnectStrategy: (retries: number) => number };
+  socket: { reconnectStrategy: (retries: number, cause: Error) => number | Error };
 }
 
 export interface ConnectKvDeps {
@@ -34,9 +34,36 @@ export interface ConnectKvDeps {
   readonly log?: OrreryLogger;
 }
 
+/** Retries allowed before the first successful connect (~3s of backoff), so startup fails closed. */
+export const INITIAL_CONNECT_RETRIES = 8;
+
 /** Exponential backoff (50ms doubling), capped at 5s. */
 export function reconnectStrategy(retries: number): number {
   return Math.min(BASE_BACKOFF_MS * 2 ** Math.min(retries, 16), MAX_BACKOFF_MS);
+}
+
+/** Auth/permission failures never fix themselves by retrying. */
+export function isFatalConnectError(cause: Error): boolean {
+  return /^(WRONGPASS|NOAUTH|NOPERM)\b/.test(cause.message);
+}
+
+/**
+ * Reconnect policy: give up immediately on credential errors; give up after
+ * INITIAL_CONNECT_RETRIES if we never connected (fail closed at startup); otherwise back off
+ * forever (a running worker rides out Valkey restarts).
+ */
+export function createReconnectPolicy(
+  hasConnected: () => boolean,
+): (retries: number, cause: Error) => number | Error {
+  return (retries, cause) => {
+    if (isFatalConnectError(cause)) {
+      return new Error('Valkey rejected the credentials', { cause });
+    }
+    if (!hasConnected() && retries >= INITIAL_CONNECT_RETRIES) {
+      return new Error('Valkey unreachable', { cause });
+    }
+    return reconnectStrategy(retries);
+  };
 }
 
 function assertNoUserinfo(url: string): void {
@@ -62,13 +89,14 @@ export async function connectKv(
 ): Promise<KvClient> {
   assertNoUserinfo(opts.url);
   const create = deps.createClient ?? ((o: RedisLikeOptions): RedisLike => createClient(o));
+  let connected = false;
   const client = create({
     url: opts.url,
     username: opts.username,
     password: opts.password,
     name: opts.clientName,
     RESP: 3,
-    socket: { reconnectStrategy },
+    socket: { reconnectStrategy: createReconnectPolicy(() => connected) },
   });
 
   // Without a listener, an 'error' event would crash the process.
@@ -78,6 +106,7 @@ export async function connectKv(
 
   try {
     await client.connect();
+    connected = true;
   } catch (cause) {
     try {
       client.destroy();

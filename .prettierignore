@@ -1,3 +1,5 @@
 dist/
 coverage/
 pnpm-lock.yaml
+infra/dev/traefik.yml
+infra/dev/users.acl

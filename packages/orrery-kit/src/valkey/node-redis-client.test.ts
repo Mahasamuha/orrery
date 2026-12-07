@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
 import type { OrreryLogger } from '../types.js';
-import { connectKv, reconnectStrategy } from './node-redis-client.js';
+import {
+  INITIAL_CONNECT_RETRIES,
+  connectKv,
+  createReconnectPolicy,
+  reconnectStrategy,
+} from './node-redis-client.js';
 import type { RedisLike, RedisLikeOptions } from './node-redis-client.js';
 
 const opts = {
@@ -42,7 +47,7 @@ describe('connectKv', () => {
       RESP: 3,
     });
     expect(passed?.url).not.toContain('s3cret');
-    expect(passed?.socket.reconnectStrategy).toBe(reconnectStrategy);
+    expect(typeof passed?.socket.reconnectStrategy).toBe('function');
   });
 
   it.each(['redis://user@valkey:6379', 'redis://:pw@valkey:6379', 'redis://u:p@valkey:6379'])(
@@ -147,5 +152,33 @@ describe('reconnectStrategy', () => {
     const delays = Array.from({ length: 11 }, (_, i) => reconnectStrategy(i));
     expect(delays).toEqual([50, 100, 200, 400, 800, 1600, 3200, 5000, 5000, 5000, 5000]);
     expect(reconnectStrategy(1000)).toBe(5000);
+  });
+});
+
+describe('createReconnectPolicy', () => {
+  const transient = new Error('connect ECONNREFUSED 127.0.0.1:6379');
+
+  it.each([
+    'WRONGPASS invalid username-password pair',
+    'NOAUTH Authentication required.',
+    'NOPERM no permission',
+  ])('gives up immediately on %s', (message) => {
+    const result = createReconnectPolicy(() => true)(0, new Error(message));
+    expect(result).toBeInstanceOf(Error);
+    expect((result as Error).message).toBe('Valkey rejected the credentials');
+    expect((result as Error).cause).toBeInstanceOf(Error);
+  });
+
+  it('gives up on a never-connected client after the initial retry budget', () => {
+    const policy = createReconnectPolicy(() => false);
+    expect(policy(INITIAL_CONNECT_RETRIES - 1, transient)).toBe(
+      reconnectStrategy(INITIAL_CONNECT_RETRIES - 1),
+    );
+    const result = policy(INITIAL_CONNECT_RETRIES, transient);
+    expect((result as Error).message).toBe('Valkey unreachable');
+  });
+
+  it('keeps retrying with backoff once connected', () => {
+    expect(createReconnectPolicy(() => true)(1000, transient)).toBe(5000);
   });
 });
