@@ -37,7 +37,7 @@ modules/<name>/     library only: exports one defineModule manifest; no process/
 ## Conventions
 
 - TypeScript strict (see `tsconfig.base.json`), ESM, `NodeNext`. async/await, no callbacks. pnpm. Node LTS (`.nvmrc`). No Next.js.
-- TypeScript is pinned to 6.0.x: TS 7 (native) isn't supported by typescript-eslint yet.
+- TypeScript stays on 6.x (`^6.0.0`, same as asterism-proxy and constellation-mcp): TS 7 (native) isn't supported by typescript-eslint yet.
 - Errors: throw; handle at the boundary. In `orrery-kit` follow sdk.md's error model exactly: always chain `cause`, log the full chain, never let internals reach the model.
 - Tests: vitest, unit tests with mocks. Tests live next to source as `*.test.ts`.
 - Secrets: never hardcoded. Env vars locally (`.env` is gitignored), Docker secrets in deployment.
