@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Generates users.acl from .env (creates .env with random passwords if missing).
+set -euo pipefail
+cd "$(dirname "$0")"
+if [[ ! -f .env ]]; then
+  for v in ADMIN TRAEFIK MOD_TASKS MOD_CALENDAR; do
+    echo "VALKEY_${v}_PASSWORD=$(openssl rand -hex 24)"
+  done > .env
+  chmod 600 .env
+  echo "created .env"
+fi
+set -a; . ./.env; set +a
+: "${VALKEY_ADMIN_PASSWORD:?}" "${VALKEY_TRAEFIK_PASSWORD:?}" "${VALKEY_MOD_TASKS_PASSWORD:?}" "${VALKEY_MOD_CALENDAR_PASSWORD:?}"
+sha() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
+umask 077
+cat > users.acl <<EOF
+user default off
+user admin on #$(sha "$VALKEY_ADMIN_PASSWORD") ~* &* +@all
+user traefik on #$(sha "$VALKEY_TRAEFIK_PASSWORD") resetkeys ~traefik/* resetchannels &__keyspace*:traefik* -@all +get +mget +scan +exists +psubscribe +ping +hello +client|setinfo
+user mod-tasks on #$(sha "$VALKEY_MOD_TASKS_PASSWORD") resetkeys ~tasks:* ~traefik/http/services/tasks/loadbalancer/servers/* -@all +get +set +del +exists +expire +ping +hello +client|setinfo
+user mod-calendar on #$(sha "$VALKEY_MOD_CALENDAR_PASSWORD") resetkeys ~calendar:* ~traefik/http/services/calendar/loadbalancer/servers/* -@all +get +set +del +exists +expire +ping +hello +client|setinfo
+EOF
+chmod 644 users.acl
+echo "wrote users.acl (admin: all keys/commands - spike only)"
+sed "s|__TRAEFIK_PASSWORD__|${VALKEY_TRAEFIK_PASSWORD}|" traefik.yml.tmpl > traefik.yml
+chmod 644 traefik.yml
+echo "wrote traefik.yml"

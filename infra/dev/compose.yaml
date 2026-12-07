@@ -1,0 +1,40 @@
+name: orrery-dev
+services:
+  valkey:
+    image: valkey/valkey:9.2-alpine
+    command: ['valkey-server', '/etc/valkey/valkey.conf']
+    volumes:
+      - ./valkey.conf:/etc/valkey/valkey.conf:ro
+      - ./users.acl:/etc/valkey/users.acl
+      - valkey-data:/data
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'valkey-cli',
+          '--user',
+          'admin',
+          '--pass',
+          '$$VALKEY_ADMIN_PASSWORD',
+          '--no-auth-warning',
+          'ping',
+        ]
+      interval: 2s
+      timeout: 2s
+      retries: 10
+    environment:
+      VALKEY_ADMIN_PASSWORD: ${VALKEY_ADMIN_PASSWORD:?run gen-acl.sh}
+  traefik:
+    image: traefik:v3.8
+    volumes:
+      - ./traefik.yml:/etc/traefik/traefik.yml:ro
+    ports:
+      - '127.0.0.1:18080:80'
+    depends_on:
+      valkey: { condition: service_healthy }
+  worker-1: { image: traefik/whoami, hostname: worker-1 }
+  worker-2: { image: traefik/whoami, hostname: worker-2 }
+  worker-3: { image: traefik/whoami, hostname: worker-3 }
+  edge: { image: traefik/whoami, hostname: edge }
+volumes:
+  valkey-data:

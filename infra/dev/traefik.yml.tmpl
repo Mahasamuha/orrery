@@ -1,0 +1,16 @@
+# Template. gen-acl.sh renders traefik.yml (gitignored) with the Valkey credentials.
+# Static config sources are mutually exclusive in Traefik: when a file is present, env vars are ignored.
+log:
+  level: INFO
+accessLog: {}
+entryPoints:
+  web:
+    address: ":80"
+providers:
+  providersThrottleDuration: 2s
+  redis:
+    endpoints:
+      - valkey:6379
+    rootKey: traefik
+    username: traefik
+    password: __TRAEFIK_PASSWORD__
