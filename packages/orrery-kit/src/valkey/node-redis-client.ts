@@ -25,6 +25,8 @@ export interface RedisLikeOptions {
   password: string;
   name: string;
   RESP: 3;
+  /** Reject commands issued while disconnected instead of queueing them. */
+  disableOfflineQueue: true;
   socket: { reconnectStrategy: (retries: number, cause: Error) => number | Error };
 }
 
@@ -32,9 +34,14 @@ export interface ConnectKvDeps {
   /** Injection seam for tests; defaults to node-redis `createClient`. */
   readonly createClient?: (options: RedisLikeOptions) => RedisLike;
   readonly log?: OrreryLogger;
+  /**
+   * Called once when credentials are rejected AFTER a successful connect (password rotated, ACL
+   * user removed). The client stops reconnecting, so the caller should treat this as fatal.
+   */
+  readonly onFatal?: (err: Error) => void;
 }
 
-/** Retries allowed before the first successful connect (~3s of backoff), so startup fails closed. */
+/** Retries allowed before the first successful connect (~11s of backoff: 50+100+...+3200+5000ms), so startup fails closed. */
 export const INITIAL_CONNECT_RETRIES = 8;
 
 /** Exponential backoff (50ms doubling), capped at 5s. */
@@ -54,10 +61,17 @@ export function isFatalConnectError(cause: Error): boolean {
  */
 export function createReconnectPolicy(
   hasConnected: () => boolean,
+  onFatalAfterConnect?: (err: Error) => void,
 ): (retries: number, cause: Error) => number | Error {
+  let fatalReported = false;
   return (retries, cause) => {
     if (isFatalConnectError(cause)) {
-      return new Error('Valkey rejected the credentials', { cause });
+      const err = new Error('Valkey rejected the credentials', { cause });
+      if (hasConnected() && !fatalReported) {
+        fatalReported = true;
+        onFatalAfterConnect?.(err);
+      }
+      return err;
     }
     if (!hasConnected() && retries >= INITIAL_CONNECT_RETRIES) {
       return new Error('Valkey unreachable', { cause });
@@ -70,8 +84,13 @@ function assertNoUserinfo(url: string): void {
   let parsed: URL;
   try {
     parsed = new URL(url);
-  } catch {
-    throw new Error('invalid Valkey URL');
+  } catch (err) {
+    // TypeError messages embed the input URL, which may contain a password: chain a sanitized cause.
+    const name = err instanceof Error ? err.name : 'Error';
+    throw new Error('invalid Valkey URL', {
+      // eslint-disable-next-line preserve-caught-error -- original error embeds the URL
+      cause: new Error(`${name}: URL parse failed (input withheld: may contain credentials)`),
+    });
   }
   if (parsed.username !== '' || parsed.password !== '') {
     throw new Error('Valkey URL must not contain credentials; pass username/password separately');
@@ -96,7 +115,19 @@ export async function connectKv(
     password: opts.password,
     name: opts.clientName,
     RESP: 3,
-    socket: { reconnectStrategy: createReconnectPolicy(() => connected) },
+    disableOfflineQueue: true,
+    socket: {
+      reconnectStrategy: createReconnectPolicy(
+        () => connected,
+        (err) => {
+          deps.log?.error(
+            { err: { message: err.message, name: err.name } },
+            'valkey rejected credentials after connect; reconnecting stopped',
+          );
+          deps.onFatal?.(err);
+        },
+      ),
+    },
   });
 
   // Without a listener, an 'error' event would crash the process.

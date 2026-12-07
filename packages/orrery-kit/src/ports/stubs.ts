@@ -7,9 +7,9 @@ import type {
   WorkerRegistry,
 } from '../types.js';
 
-const CREDENTIAL_MESSAGE = 'credential store not configured: Valkey integration is not built yet';
-const SIGNER_MESSAGE =
-  'link state signer not configured: libsodium/Valkey integration is not built yet';
+const CREDENTIAL_MESSAGE =
+  'credential store not configured: set ORRERY_VALKEY_URL (and per-module Valkey settings) or pass credentialStoreFor';
+const SIGNER_MESSAGE = 'link state signer not configured: linking is not built yet';
 
 /** Throws rather than returning undefined, which would read as "user not linked". */
 export class UnconfiguredCredentialStore implements CredentialStore {

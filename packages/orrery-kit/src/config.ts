@@ -1,3 +1,4 @@
+import { MODULE_NAME_RE } from './names.js';
 import type { ModuleRuntimeConfig, ModuleValkeyConfig, OrreryRuntimeConfig } from './types.js';
 
 export class ConfigError extends Error {
@@ -63,7 +64,9 @@ function parseModuleValkey(
   const passwordFile = env[`${prefix}VALKEY_PASSWORD_FILE`]?.trim();
   const passwordValue = env[`${prefix}VALKEY_PASSWORD`];
   let password: ModuleValkeyConfig['password'] | undefined;
-  if (passwordFile && passwordValue) {
+  if (passwordValue !== undefined && passwordValue !== '' && passwordValue.trim() === '') {
+    problems.push(`${prefix}VALKEY_PASSWORD must not be blank`);
+  } else if (passwordFile && passwordValue) {
     problems.push(
       `${prefix}VALKEY_PASSWORD_FILE and ${prefix}VALKEY_PASSWORD are mutually exclusive`,
     );
@@ -168,6 +171,10 @@ export function parseRuntimeConfig(env: Env, available: readonly string[]): Orre
       continue;
     }
     names.push(entry);
+    if (!MODULE_NAME_RE.test(entry)) {
+      problems.push(`ORRERY_MODULES: "${entry}" must match ${MODULE_NAME_RE.source}`);
+      continue;
+    }
     if (!available.includes(entry)) {
       problems.push(
         `ORRERY_MODULES names unknown module "${entry}" (available: ${available.join(', ')})`,
@@ -202,7 +209,7 @@ export function parseRuntimeConfig(env: Env, available: readonly string[]): Orre
   const modules: ModuleRuntimeConfig[] = [];
   const portOwners = new Map<number, string>();
   for (const name of names) {
-    if (!available.includes(name)) continue;
+    if (!MODULE_NAME_RE.test(name) || !available.includes(name)) continue;
     const mod = parseModule(name, env, problems, valkeyEnabled);
     if (!mod) continue;
     const owner = portOwners.get(mod.port);

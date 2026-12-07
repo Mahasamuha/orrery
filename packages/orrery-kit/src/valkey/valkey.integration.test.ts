@@ -213,6 +213,28 @@ describe.skipIf(!process.env['ORRERY_IT_VALKEY_URL'])('Valkey integration', () =
       await store.put(sub, { secret: 'old', expiresAt: new Date(Date.now() - 60_000) });
       expect(await store.get(sub)).toBeUndefined();
     });
+
+    it("rejects a blob copied to another sub's key", async () => {
+      const kv = await connectTracked('mod-tasks', TASKS_PW);
+      const store = new SealedCredentialStore({
+        kv,
+        module: 'tasks',
+        keys: tasksKeys,
+        log: quietLogger(),
+      });
+      const alice = `it-${RUN}-alice`;
+      const mallory = `it-${RUN}-mallory`;
+      const aliceKey = track(credentialKey('tasks', alice));
+      const malloryKey = track(credentialKey('tasks', mallory));
+      await store.put(alice, { secret: 'alice-secret' });
+      const blob = await admin.get(aliceKey);
+      expect(blob).not.toBeNull();
+      await admin.set(malloryKey, blob!);
+
+      const err = await rejection(store.get(mallory));
+      expect((err as Error).message).toBe('stored credential could not be read');
+      expect(chainText(err)).not.toContain('alice-secret');
+    });
   });
 
   describe('isolation', () => {
@@ -265,7 +287,7 @@ describe.skipIf(!process.env['ORRERY_IT_VALKEY_URL'])('Valkey integration', () =
         mcpPath: '/mcp',
         valkey,
       };
-      const ports = await openModulePorts('redis://127.0.0.1:16379', config, quietLogger());
+      const ports = await openModulePorts(URL_ENV, config, quietLogger());
       try {
         const reg = { module: 'tasks', workerId: `it-${RUN}-ports`, url: 'http://10.0.0.6:4101' };
         const wkey = track(workerServerKey(reg.module, reg.workerId));

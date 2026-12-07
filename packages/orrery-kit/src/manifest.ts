@@ -1,6 +1,7 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec';
 import type { OrreryModule } from './module.js';
 import type { OrreryTool } from './tool.js';
+import { MODULE_NAME_RE } from './names.js';
 
 export interface ModuleManifest<B = unknown> {
   readonly module: new () => OrreryModule<B>;
@@ -33,7 +34,6 @@ export class ManifestError extends Error {
   }
 }
 
-const MODULE_NAME = /^[a-z][a-z0-9-]{0,62}$/;
 const SCOPE_NAME = /^[a-z][a-z0-9_.:-]*$/;
 const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
 
@@ -72,8 +72,10 @@ function instantiate<T>(
 
 function validateModule(mod: OrreryModule, label: string, problems: string[]): Set<string> {
   const declared = new Set<string>();
-  if (typeof mod.name !== 'string' || !MODULE_NAME.test(mod.name)) {
-    problems.push(`${label}: name ${JSON.stringify(mod.name)} must match ${String(MODULE_NAME)}`);
+  if (typeof mod.name !== 'string' || !MODULE_NAME_RE.test(mod.name)) {
+    problems.push(
+      `${label}: name ${JSON.stringify(mod.name)} must match ${String(MODULE_NAME_RE)}`,
+    );
   }
   if (!isNonEmptyString(mod.displayName)) {
     problems.push(`${label}: displayName must be a non-empty string`);

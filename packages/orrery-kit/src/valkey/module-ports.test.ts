@@ -1,24 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { generateKeyPair } from '../crypto/keys.js';
 import type { loadKeyPairFromFile } from '../crypto/keys.js';
 import type { SealKeyPair } from '../crypto/types.js';
 import type { ModuleRuntimeConfig, ModuleValkeyConfig, OrreryLogger } from '../types.js';
 import type { KvClient } from './kv.js';
 import { openModulePorts } from './module-ports.js';
 import type { ModulePortsDeps } from './module-ports.js';
-
-const registryCtor = vi.hoisted(() => vi.fn());
-const storeCtor = vi.hoisted(() => vi.fn());
-
-vi.mock('./worker-registry.js', () => ({
-  ValkeyWorkerRegistry: function (this: unknown, ...args: unknown[]) {
-    registryCtor(...args);
-  },
-}));
-vi.mock('./credential-store.js', () => ({
-  SealedCredentialStore: function (this: unknown, ...args: unknown[]) {
-    storeCtor(...args);
-  },
-}));
 
 function fakeLogger() {
   const warn = vi.fn();
@@ -27,10 +14,11 @@ function fakeLogger() {
   return { logger, warn, info };
 }
 
-const keys: SealKeyPair = {
-  publicKey: new Uint8Array(32).fill(1),
-  privateKey: new Uint8Array(32).fill(2),
-};
+let keys: SealKeyPair;
+
+beforeAll(async () => {
+  keys = await generateKeyPair();
+});
 
 function moduleConfig(
   password: ModuleValkeyConfig['password'],
@@ -47,33 +35,36 @@ function moduleConfig(
 }
 
 function makeDeps(
-  overrides: { ping?: () => Promise<void>; readFile?: ModulePortsDeps['readFile'] } = {},
+  overrides: {
+    ping?: () => Promise<void>;
+    close?: () => Promise<void>;
+    readFile?: ModulePortsDeps['readFile'];
+  } = {},
 ) {
   const ping = vi.fn(overrides.ping ?? (() => Promise.resolve()));
-  const close = vi.fn(() => Promise.resolve());
+  const close = vi.fn(overrides.close ?? (() => Promise.resolve()));
+  const data = new Map<string, string>();
   const kv: KvClient = {
-    get: () => Promise.resolve(undefined),
-    set: () => Promise.resolve(),
-    del: () => Promise.resolve(0),
+    get: (k) => Promise.resolve(data.get(k)),
+    set: (k, v) => {
+      data.set(k, v);
+      return Promise.resolve();
+    },
+    del: (k) => Promise.resolve(data.delete(k) ? 1 : 0),
     ping,
     close,
   };
   const connect = vi.fn(() => Promise.resolve(kv));
   const loadKeys = vi.fn<typeof loadKeyPairFromFile>(() => Promise.resolve(keys));
   const readFile = vi.fn(overrides.readFile ?? (() => Promise.resolve('file-pw\n')));
-  return { kv, ping, close, connect, loadKeys, readFile };
+  return { kv, data, ping, close, connect, loadKeys, readFile };
 }
 
 describe('openModulePorts', () => {
   it('reads and trims the password file, connects as the module user, pings', async () => {
     const d = makeDeps();
     const { logger: log } = fakeLogger();
-    const ports = await openModulePorts(
-      'redis://valkey:6379',
-      moduleConfig({ file: '/run/secrets/pw' }),
-      log,
-      d,
-    );
+    await openModulePorts('redis://valkey:6379', moduleConfig({ file: '/run/secrets/pw' }), log, d);
     expect(d.readFile).toHaveBeenCalledWith('/run/secrets/pw');
     expect(d.connect).toHaveBeenCalledWith(
       {
@@ -85,10 +76,45 @@ describe('openModulePorts', () => {
       { log },
     );
     expect(d.ping).toHaveBeenCalledTimes(1);
-    expect(registryCtor).toHaveBeenCalledWith(d.kv, log);
-    expect(storeCtor).toHaveBeenCalledWith({ kv: d.kv, module: 'tasks', keys, log });
-    expect(ports.credentials).toBeDefined();
-    expect(ports.registry).toBeDefined();
+  });
+
+  it('wires the registry and credential store to the right keyspaces', async () => {
+    const d = makeDeps();
+    const ports = await openModulePorts(
+      'redis://v:6379',
+      moduleConfig({ value: 'p' }),
+      fakeLogger().logger,
+      d,
+    );
+    await ports.registry.register({
+      module: 'tasks',
+      workerId: 'w1',
+      url: 'http://10.0.0.1:4101',
+    });
+    await ports.credentials.put('u1', { secret: 's' });
+    const keysWritten = [...d.data.keys()];
+    expect(keysWritten.some((k) => k.startsWith('traefik/http/services/tasks/'))).toBe(true);
+    expect(keysWritten.some((k) => k.startsWith('tasks:cred:'))).toBe(true);
+    expect((await ports.credentials.get('u1'))?.secret).toBe('s');
+  });
+
+  it('forwards onFatal to connect', async () => {
+    const d = makeDeps();
+    const onFatal = vi.fn();
+    const { logger: log } = fakeLogger();
+    await openModulePorts('redis://v:6379', moduleConfig({ value: 'p' }), log, { ...d, onFatal });
+    expect(d.connect).toHaveBeenCalledWith(expect.anything(), { log, onFatal });
+  });
+
+  it('rethrows the ping failure even if close also fails', async () => {
+    const boom = new Error('boom');
+    const d = makeDeps({
+      ping: () => Promise.reject(boom),
+      close: () => Promise.reject(new Error('close failed')),
+    });
+    await expect(
+      openModulePorts('redis://v:6379', moduleConfig({ value: 'p' }), fakeLogger().logger, d),
+    ).rejects.toBe(boom);
   });
 
   it('uses an inline password value without reading files', async () => {
@@ -147,7 +173,7 @@ describe('openModulePorts', () => {
     expect(d.close).toHaveBeenCalledTimes(1);
   });
 
-  it('close() is idempotent', async () => {
+  it('close() delegates to kv.close (idempotency lives in connectKv)', async () => {
     const d = makeDeps();
     const ports = await openModulePorts(
       'redis://v:6379',
@@ -155,7 +181,6 @@ describe('openModulePorts', () => {
       fakeLogger().logger,
       d,
     );
-    await ports.close();
     await ports.close();
     expect(d.close).toHaveBeenCalledTimes(1);
   });

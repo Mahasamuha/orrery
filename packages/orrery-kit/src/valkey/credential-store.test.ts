@@ -139,14 +139,18 @@ describe('SealedCredentialStore', () => {
   });
 
   it.each([
-    ['wrong version', { v: 2, secret: 'x' }],
-    ['missing secret', { v: 1 }],
-    ['empty secret', { v: 1, secret: '' }],
-    ['non-string secret', { v: 1, secret: 5 }],
-    ['bad expiresAt', { v: 1, secret: 'x', expiresAt: 'tomorrow-ish' }],
-    ['non-string expiresAt', { v: 1, secret: 'x', expiresAt: 123 }],
-    ['array metadata', { v: 1, secret: 'x', metadata: [] }],
-    ['null metadata', { v: 1, secret: 'x', metadata: null }],
+    ['wrong version', { v: 2, module: 'tasks', sub: 'u1', secret: 'x' }],
+    ['missing module', { v: 1, sub: 'u1', secret: 'x' }],
+    ['missing sub', { v: 1, module: 'tasks', secret: 'x' }],
+    ['wrong module', { v: 1, module: 'calendar', sub: 'u1', secret: 'x' }],
+    ['wrong sub', { v: 1, module: 'tasks', sub: 'u2', secret: 'x' }],
+    ['missing secret', { v: 1, module: 'tasks', sub: 'u1' }],
+    ['empty secret', { v: 1, module: 'tasks', sub: 'u1', secret: '' }],
+    ['non-string secret', { v: 1, module: 'tasks', sub: 'u1', secret: 5 }],
+    ['bad expiresAt', { v: 1, module: 'tasks', sub: 'u1', secret: 'x', expiresAt: 'tomorrow-ish' }],
+    ['non-string expiresAt', { v: 1, module: 'tasks', sub: 'u1', secret: 'x', expiresAt: 123 }],
+    ['array metadata', { v: 1, module: 'tasks', sub: 'u1', secret: 'x', metadata: [] }],
+    ['null metadata', { v: 1, module: 'tasks', sub: 'u1', secret: 'x', metadata: null }],
     ['array root', [1]],
   ])('throws on wrong shape: %s', async (_name, body) => {
     const s = setup();
@@ -186,7 +190,7 @@ describe('SealedCredentialStore', () => {
     await s.store.delete('u1');
 
     const stored = await seal(
-      JSON.stringify({ v: 1, secret: SECRET, expiresAt: 'bad' }),
+      JSON.stringify({ v: 1, module: 'tasks', sub: 'u2', secret: SECRET, expiresAt: 'bad' }),
       keys.publicKey,
     );
     s.data.set(credentialKey('tasks', 'u2'), stored);
@@ -209,5 +213,45 @@ describe('SealedCredentialStore', () => {
       expect(msgs).not.toContain(SECRET);
       expect(msgs).not.toContain(stored);
     }
+  });
+
+  it('rejects a blob copied from one sub to another, without leaking the secret', async () => {
+    const s = setup();
+    await s.store.put('alice', { secret: SECRET });
+    s.data.set(
+      credentialKey('tasks', 'mallory'),
+      s.data.get(credentialKey('tasks', 'alice')) ?? '',
+    );
+    const err: unknown = await s.store.get('mallory').catch((e: unknown) => e);
+    expect((err as Error).message).toBe('stored credential could not be read');
+    expect(allMessages(err)).not.toContain(SECRET);
+    expect((await s.store.get('alice'))?.secret).toBe(SECRET);
+  });
+
+  it('rejects a blob sealed for another module under the same keypair', async () => {
+    const cal = setup({ module: 'calendar' });
+    await cal.store.put('u1', { secret: SECRET });
+    const s = setup();
+    s.data.set(credentialKey('tasks', 'u1'), cal.data.get(credentialKey('calendar', 'u1')) ?? '');
+    const err: unknown = await s.store.get('u1').catch((e: unknown) => e);
+    expect((err as Error).message).toBe('stored credential could not be read');
+    expect(allMessages(err)).not.toContain(SECRET);
+  });
+
+  it('keeps two modules sharing one kv separate', async () => {
+    const shared = setup();
+    const kv = shared.kv;
+    const tasks = new SealedCredentialStore({ kv, module: 'tasks', keys, log: shared.log });
+    const calendar = new SealedCredentialStore({
+      kv,
+      module: 'calendar',
+      keys: otherKeys,
+      log: shared.log,
+    });
+    await tasks.put('u1', { secret: 'tasks-secret' });
+    await calendar.put('u1', { secret: 'calendar-secret' });
+    expect(shared.data.size).toBe(2);
+    expect((await tasks.get('u1'))?.secret).toBe('tasks-secret');
+    expect((await calendar.get('u1'))?.secret).toBe('calendar-secret');
   });
 });

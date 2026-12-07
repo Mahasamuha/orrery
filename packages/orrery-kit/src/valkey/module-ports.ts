@@ -27,6 +27,8 @@ export interface ModulePortsDeps {
   readonly loadKeys?: typeof loadKeyPairFromFile;
   /** Reads password files. Default: fs/promises readFile as utf8. */
   readonly readFile?: (path: string) => Promise<string>;
+  /** Forwarded to connect: credentials rejected after a successful connect. */
+  readonly onFatal?: (err: Error) => void;
 }
 
 async function resolvePassword(
@@ -69,18 +71,11 @@ export async function openModulePorts(
 
   const kv: KvClient = await connect(
     { url: valkeyUrl, username: valkey.username, password, clientName: `orrery-${name}` },
-    { log },
+    { log, ...(deps.onFatal !== undefined && { onFatal: deps.onFatal }) },
   );
   try {
+    // Post-auth ACL probe: fails fast if the module user lacks permissions.
     await kv.ping();
-    const registry = new ValkeyWorkerRegistry(kv, log);
-    const credentials = new SealedCredentialStore({ kv, module: name, keys, log });
-    let closing: Promise<void> | undefined;
-    return {
-      credentials,
-      registry,
-      close: () => (closing ??= kv.close()),
-    };
   } catch (err) {
     try {
       await kv.close();
@@ -89,4 +84,9 @@ export async function openModulePorts(
     }
     throw err;
   }
+  return {
+    credentials: new SealedCredentialStore({ kv, module: name, keys, log }),
+    registry: new ValkeyWorkerRegistry(kv, log),
+    close: () => kv.close(),
+  };
 }

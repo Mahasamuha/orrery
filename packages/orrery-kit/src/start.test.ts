@@ -17,7 +17,14 @@ import { startOrrery } from './start.js';
 import type { RunningOrrery, StartOptions } from './start.js';
 import { OrreryTool } from './tool.js';
 import type { ModulePorts } from './valkey/module-ports.js';
-import type { OrreryLogger, ScopeDefinition, WorkerRegistration, WorkerRegistry } from './types.js';
+import type {
+  BackendCredential,
+  OrreryLogger,
+  ScopeDefinition,
+  ToolContext,
+  WorkerRegistration,
+  WorkerRegistry,
+} from './types.js';
 
 const PROTOCOL_VERSION = '2026-07-28';
 const ASTERISM_ERROR_TEXT = 'asterism-internal: signature mismatch for kid abc';
@@ -35,13 +42,16 @@ async function freePort(): Promise<number> {
   return address.port;
 }
 
-function makeManifest(name: string, opts: { broken?: boolean } = {}): ModuleManifest {
+function makeManifest(
+  name: string,
+  opts: { broken?: boolean; echoCredential?: boolean } = {},
+): ModuleManifest {
   class M extends OrreryModule {
     readonly name = name;
     readonly displayName = name.toUpperCase();
     readonly scopes: readonly ScopeDefinition[] = [{ name: `${name}.read`, description: 'read' }];
-    createBackendClient(): unknown {
-      return {};
+    createBackendClient(credential: BackendCredential): unknown {
+      return { secretLength: credential.secret.length };
     }
   }
   class T extends OrreryTool<z.ZodObject<Record<string, never>>> {
@@ -50,9 +60,11 @@ function makeManifest(name: string, opts: { broken?: boolean } = {}): ModuleMani
     readonly input = z.object({});
     // A scope the module does not declare makes loadManifest fail.
     readonly requiredScopes = opts.broken ? ['nope.missing'] : [`${name}.read`];
-    override readonly needsCredential = false;
-    execute(): Promise<unknown> {
-      return Promise.resolve(`pong from ${name}`);
+    override readonly needsCredential = opts.echoCredential === true;
+    async execute(_input: unknown, ctx: ToolContext<{ secretLength: number }>): Promise<unknown> {
+      if (!opts.echoCredential) return `pong from ${name}`;
+      const backend = await ctx.backend();
+      return `secret length ${String(backend.secretLength)} from ${name}`;
     }
   }
   return defineModule({ module: M, tools: [T] });
@@ -60,14 +72,15 @@ function makeManifest(name: string, opts: { broken?: boolean } = {}): ModuleMani
 
 function fakeLogger() {
   const warn = vi.fn();
+  const error = vi.fn();
   const logger: OrreryLogger = {
     debug: vi.fn(),
     info: vi.fn(),
     warn,
-    error: vi.fn(),
+    error,
     child: () => logger,
   };
-  return { logger, warn };
+  return { logger, warn, error };
 }
 
 function fakeRegistry(): WorkerRegistry & {
@@ -346,7 +359,7 @@ describe('startOrrery lifecycle', () => {
     await new Promise<void>((resolve) => blocker.listen(ports['beta'] ?? 0, '127.0.0.1', resolve));
     try {
       const opts = baseOptions([makeManifest('alpha'), makeManifest('beta')], env);
-      await expect(startOrrery(opts)).rejects.toBeInstanceOf(Error);
+      await expect(startOrrery(opts)).rejects.toThrow(/EADDRINUSE|address already in use/i);
       expect(opts.registry.registered.map((r) => r.module)).toEqual(['alpha']);
       expect(opts.registry.deregistered.map((r) => r.module)).toEqual(['alpha']);
       // Alpha's port is free again.
@@ -393,7 +406,7 @@ describe('startOrrery Valkey ports', () => {
     return rest;
   }
 
-  function fakePorts(events: string[], name: string) {
+  function fakePorts(events: string[], name: string, secret = 'secret') {
     const registry = fakeRegistry();
     const deregistered = registry.deregistered;
     registry.deregister = (r) => {
@@ -407,7 +420,7 @@ describe('startOrrery Valkey ports', () => {
     });
     const ports: ModulePorts = {
       credentials: {
-        get: () => Promise.resolve(undefined),
+        get: () => Promise.resolve({ secret }),
         put: () => Promise.resolve(),
         delete: () => Promise.resolve(),
       },
@@ -489,7 +502,7 @@ describe('startOrrery Valkey ports', () => {
       );
       await expect(
         startOrrery({ ...withoutRegistry(opts), openPorts: fakeOpen(made) }),
-      ).rejects.toBeInstanceOf(Error);
+      ).rejects.toThrow(/EADDRINUSE|address already in use/i);
       expect(events).toEqual(['deregister:alpha', 'ports.close:alpha', 'ports.close:beta']);
     } finally {
       await new Promise<void>((resolve) =>
@@ -498,6 +511,171 @@ describe('startOrrery Valkey ports', () => {
         }),
       );
     }
+  });
+
+  it('gives each module its own credential store', async () => {
+    const { env, ports } = await setup(['alpha', 'beta']);
+    const events: string[] = [];
+    const made = new Map([
+      ['alpha', fakePorts(events, 'alpha', 'a'.repeat(3))],
+      ['beta', fakePorts(events, 'beta', 'b'.repeat(7))],
+    ]);
+    const opts = baseOptions(
+      [
+        makeManifest('alpha', { echoCredential: true }),
+        makeManifest('beta', { echoCredential: true }),
+      ],
+      valkeyEnv(env, ['alpha', 'beta']),
+    );
+    await start({ ...withoutRegistry(opts), openPorts: fakeOpen(made) });
+
+    const alpha = await callPing(ports['alpha'] ?? 0, 'alpha', 'good');
+    expect(JSON.stringify(await alpha.json())).toContain('secret length 3 from alpha');
+    const beta = await callPing(ports['beta'] ?? 0, 'beta', 'good');
+    expect(JSON.stringify(await beta.json())).toContain('secret length 7 from beta');
+  });
+
+  it('prefers credentialStoreFor and workerRegistryFor overrides over ports', async () => {
+    const { env, ports } = await setup(['alpha']);
+    const made = new Map([['alpha', fakePorts([], 'alpha', 'ports-secret')]]);
+    const override = fakeRegistry();
+    const opts = baseOptions(
+      [makeManifest('alpha', { echoCredential: true })],
+      valkeyEnv(env, ['alpha']),
+    );
+    await start({
+      ...withoutRegistry(opts),
+      openPorts: fakeOpen(made),
+      credentialStoreFor: () => ({
+        get: () => Promise.resolve({ secret: 'override-secret' }),
+        put: () => Promise.resolve(),
+        delete: () => Promise.resolve(),
+      }),
+      workerRegistryFor: () => override,
+    });
+    const res = await callPing(ports['alpha'] ?? 0, 'alpha', 'good');
+    expect(JSON.stringify(await res.json())).toContain('secret length 15 from alpha');
+    expect(override.registered.map((r) => r.module)).toEqual(['alpha']);
+    expect(made.get('alpha')?.registry.registered).toEqual([]);
+  });
+
+  it('rolls back everything when a later registration rejects', async () => {
+    const { env, ports } = await setup(['alpha', 'beta']);
+    const events: string[] = [];
+    const made = new Map(['alpha', 'beta'].map((n) => [n, fakePorts(events, n)] as const));
+    const beta = made.get('beta');
+    if (beta === undefined) throw new Error('missing');
+    beta.registry.register = () => Promise.reject(new Error('register boom'));
+    const opts = baseOptions(
+      [makeManifest('alpha'), makeManifest('beta')],
+      valkeyEnv(env, ['alpha', 'beta']),
+    );
+    await expect(
+      startOrrery({ ...withoutRegistry(opts), openPorts: fakeOpen(made) }),
+    ).rejects.toThrow('register boom');
+    expect(events).toEqual([
+      'deregister:alpha',
+      'ports.close:alpha',
+      'deregister:beta',
+      'ports.close:beta',
+    ]);
+    expect(made.get('alpha')?.close).toHaveBeenCalledTimes(1);
+    expect(beta.close).toHaveBeenCalledTimes(1);
+    await expect(fetch(`http://localhost:${String(ports['beta'])}/health`)).rejects.toThrow();
+  });
+
+  it('keeps stopping and logs when a ports.close rejects', async () => {
+    const { env } = await setup(['alpha', 'beta']);
+    const events: string[] = [];
+    const made = new Map(['alpha', 'beta'].map((n) => [n, fakePorts(events, n)] as const));
+    made.get('alpha')?.close.mockRejectedValueOnce(new Error('close boom'));
+    const { logger, error } = fakeLogger();
+    const opts = baseOptions(
+      [makeManifest('alpha'), makeManifest('beta')],
+      valkeyEnv(env, ['alpha', 'beta']),
+    );
+    const orrery = await start({ ...withoutRegistry(opts), logger, openPorts: fakeOpen(made) });
+    await expect(orrery.stop()).resolves.toBeUndefined();
+    expect(made.get('beta')?.close).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalled();
+  });
+
+  it('leaves nothing open when the first module fails to open ports', async () => {
+    const { env } = await setup(['alpha', 'beta']);
+    const made = new Map([['beta', fakePorts([], 'beta')]]);
+    const openPorts = fakeOpen(made, 'alpha');
+    const opts = baseOptions(
+      [makeManifest('alpha'), makeManifest('beta')],
+      valkeyEnv(env, ['alpha', 'beta']),
+    );
+    await expect(startOrrery({ ...withoutRegistry(opts), openPorts })).rejects.toThrow(
+      'NOAUTH for alpha',
+    );
+    expect(openPorts).toHaveBeenCalledTimes(1);
+    expect(made.get('beta')?.close).not.toHaveBeenCalled();
+  });
+
+  it('rejects an invalid worker id before opening any ports', async () => {
+    const { env } = await setup(['alpha']);
+    const openPorts = fakeOpen(new Map());
+    const opts = baseOptions([makeManifest('alpha')], {
+      ...valkeyEnv(env, ['alpha']),
+      ORRERY_WORKER_ID: 'bad id/with space',
+    });
+    await expect(startOrrery({ ...withoutRegistry(opts), openPorts })).rejects.toThrow(
+      /worker id .* must match/,
+    );
+    expect(openPorts).not.toHaveBeenCalled();
+  });
+
+  describe('fatal Valkey loss', () => {
+    function fatalOf(openPorts: ReturnType<typeof fakeOpen>, index = 0): (err: Error) => void {
+      const onFatal = openPorts.mock.calls[index]?.[3]?.onFatal;
+      if (onFatal === undefined) throw new Error('openPorts was not given onFatal');
+      return onFatal;
+    }
+
+    it('calls opts.onFatal once, however often the connection reports loss', async () => {
+      const { env } = await setup(['alpha', 'beta']);
+      const made = new Map(['alpha', 'beta'].map((n) => [n, fakePorts([], n)] as const));
+      const openPorts = fakeOpen(made);
+      const onFatal = vi.fn();
+      const opts = baseOptions(
+        [makeManifest('alpha'), makeManifest('beta')],
+        valkeyEnv(env, ['alpha', 'beta']),
+      );
+      await start({ ...withoutRegistry(opts), openPorts, onFatal });
+      const err = new Error('NOPERM');
+      fatalOf(openPorts, 0)(err);
+      fatalOf(openPorts, 1)(err);
+      fatalOf(openPorts, 0)(err);
+      expect(onFatal).toHaveBeenCalledTimes(1);
+      expect(onFatal).toHaveBeenCalledWith(err);
+    });
+
+    it('by default logs, stops the servers and sets exitCode 1', async () => {
+      const { env, ports } = await setup(['alpha']);
+      const made = new Map([['alpha', fakePorts([], 'alpha')]]);
+      const openPorts = fakeOpen(made);
+      const { logger, error } = fakeLogger();
+      const opts = baseOptions([makeManifest('alpha')], valkeyEnv(env, ['alpha']));
+      const previous = process.exitCode;
+      try {
+        await start({ ...withoutRegistry(opts), logger, openPorts });
+        fatalOf(openPorts)(new Error('NOPERM'));
+        fatalOf(openPorts)(new Error('NOPERM again'));
+        expect(process.exitCode).toBe(1);
+        await vi.waitFor(() => {
+          expect(made.get('alpha')?.close).toHaveBeenCalledTimes(1);
+        });
+        await expect(fetch(`http://localhost:${String(ports['alpha'])}/health`)).rejects.toThrow();
+        expect(
+          error.mock.calls.filter(([, msg]) => String(msg).includes('lost permanently')),
+        ).toHaveLength(1);
+      } finally {
+        process.exitCode = previous;
+      }
+    });
   });
 
   it('uses stubs and warns exactly once when ORRERY_VALKEY_URL is unset', async () => {

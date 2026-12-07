@@ -9,6 +9,7 @@ import type { FastMCP, RemoteAuthProvider, TokenVerifier } from '@prefecthq/fast
 import { parseRuntimeConfig } from './config.js';
 import { logErrorChain } from './errors/index.js';
 import { createLogger } from './logging.js';
+import { WORKER_ID_RE } from './names.js';
 import { loadManifest } from './manifest.js';
 import type { LoadedModule, ModuleManifest } from './manifest.js';
 import {
@@ -47,6 +48,11 @@ export interface StartOptions {
   readonly authFor?: (
     config: ModuleRuntimeConfig,
   ) => TokenVerifier | RemoteAuthProvider<TokenVerifier>;
+  /**
+   * Called once when a module's Valkey connection is lost permanently after startup.
+   * Default: log at error level, stop(), and set process.exitCode = 1.
+   */
+  readonly onFatal?: (err: Error) => void;
   /** Default: true. */
   readonly installSignalHandlers?: boolean;
 }
@@ -89,8 +95,13 @@ function readModuleNames(available: readonly ModuleManifest[]): string[] {
 /** What startOrrery tracks per started module so it can be torn down in order. */
 interface ActiveModule {
   readonly running: RunningModule;
-  readonly registry: WorkerRegistry;
-  readonly ports: ModulePorts | undefined;
+  readonly state: ModuleState;
+}
+
+/** Per-module resources opened before any server listens. */
+interface ModuleState {
+  registry: WorkerRegistry;
+  ports: ModulePorts | undefined;
 }
 
 async function closePorts(
@@ -108,9 +119,9 @@ async function closePorts(
 
 /** Per module: deregister, then close the server, then close its Valkey connection. */
 async function stopModules(active: readonly ActiveModule[], log: OrreryLogger): Promise<void> {
-  for (const { running, registry, ports } of active) {
+  for (const { running, state } of active) {
     try {
-      await registry.deregister(running.registration);
+      await state.registry.deregister(running.registration);
     } catch (err) {
       logErrorChain(log, err, { module: running.name }, 'worker deregister failed');
     }
@@ -119,7 +130,7 @@ async function stopModules(active: readonly ActiveModule[], log: OrreryLogger): 
     } catch (err) {
       logErrorChain(log, err, { module: running.name }, 'server close failed');
     }
-    await closePorts(ports, running.name, log);
+    await closePorts(state.ports, running.name, log);
   }
 }
 
@@ -159,29 +170,58 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
   }
   const stubRegistry = new LoggingWorkerRegistry(log);
 
+  const workerId =
+    env['ORRERY_WORKER_ID']?.trim() ||
+    `${hostname()}-${String(process.pid)}-${randomBytes(4).toString('hex')}`;
+  if (!WORKER_ID_RE.test(workerId)) {
+    throw new Error(`worker id "${workerId}" must match ${WORKER_ID_RE.source}`);
+  }
+
+  // Fatal Valkey loss after startup: fire once, via the override or the default stop-and-exit.
+  const stopRef: { stop?: () => Promise<void> } = {};
+  let fatalFired = false;
+  const handleFatal = (moduleName: string) => (err: Error) => {
+    if (fatalFired) return;
+    fatalFired = true;
+    if (opts.onFatal) {
+      opts.onFatal(err);
+      return;
+    }
+    logErrorChain(log, err, { module: moduleName }, 'Valkey connection lost permanently; stopping');
+    process.exitCode = 1;
+    stopRef.stop?.().catch((stopErr: unknown) => {
+      logErrorChain(log, stopErr, { module: moduleName }, 'stop after fatal Valkey loss failed');
+    });
+  };
+
   // Open every module's Valkey ports first (fail closed); roll back on the first failure.
   const built: ModuleServer[] = [];
-  const registries = new Map<string, WorkerRegistry>();
-  const portsByModule = new Map<string, ModulePorts>();
+  const states = new Map<string, ModuleState>();
+  const closeUnclaimed = async (claimed: ReadonlySet<string>): Promise<void> => {
+    for (const [moduleName, state] of states) {
+      if (!claimed.has(moduleName)) await closePorts(state.ports, moduleName, log);
+    }
+  };
   try {
     for (const { config: moduleConfig, loaded } of loadedModules) {
       const { name: moduleName, valkey } = moduleConfig;
-      let ports: ModulePorts | undefined;
+      const state: ModuleState = { registry: stubRegistry, ports: undefined };
       if (config.valkeyUrl !== undefined) {
         if (valkey === undefined) {
           throw new Error(`module "${moduleName}" has no Valkey configuration`);
         }
-        ports = await openPorts(config.valkeyUrl, { ...moduleConfig, valkey }, log);
-        portsByModule.set(moduleName, ports);
+        state.ports = await openPorts(config.valkeyUrl, { ...moduleConfig, valkey }, log, {
+          onFatal: handleFatal(moduleName),
+        });
       }
+      // Recorded before anything else can throw so rollback sees the open ports.
+      states.set(moduleName, state);
       const credentials =
         opts.credentialStoreFor?.(moduleName) ??
-        ports?.credentials ??
+        state.ports?.credentials ??
         new UnconfiguredCredentialStore();
-      registries.set(
-        moduleName,
-        opts.workerRegistryFor?.(moduleName) ?? ports?.registry ?? stubRegistry,
-      );
+      state.registry =
+        opts.workerRegistryFor?.(moduleName) ?? state.ports?.registry ?? stubRegistry;
       const authOverride = opts.authFor?.(moduleConfig);
       built.push(
         buildModuleServer(loaded, {
@@ -195,13 +235,10 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
       );
     }
   } catch (err) {
-    for (const [moduleName, ports] of portsByModule) await closePorts(ports, moduleName, log);
+    await closeUnclaimed(new Set());
     throw err;
   }
 
-  const workerId =
-    env['ORRERY_WORKER_ID']?.trim() ||
-    `${hostname()}-${String(process.pid)}-${randomBytes(4).toString('hex')}`;
   const advertiseHost = env['ORRERY_ADVERTISE_HOST']?.trim() || hostname();
 
   const active: ActiveModule[] = [];
@@ -224,14 +261,12 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
         url: `http://${advertiseHost}:${String(port)}`,
       };
       // Tracked before registering so a failed registration still gets cleaned up.
-      const registry = registries.get(ms.name);
-      if (registry === undefined) throw new Error(`no worker registry for module "${ms.name}"`);
+      const state = states.get(ms.name) as ModuleState;
       active.push({
         running: { name: ms.name, url: registration.url, registration, server: ms.server },
-        registry,
-        ports: portsByModule.get(ms.name),
+        state,
       });
-      await registry.register(registration);
+      await state.registry.register(registration);
       failing = undefined;
       log.info({ module: ms.name, url: registration.url, port, audience }, 'module started');
     }
@@ -246,11 +281,7 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
     }
     await stopModules(active, log);
     // Modules whose server never started (or failed) still hold open ports.
-    for (const [moduleName, ports] of portsByModule) {
-      if (!active.some((a) => a.running.name === moduleName)) {
-        await closePorts(ports, moduleName, log);
-      }
-    }
+    await closeUnclaimed(new Set(active.map((a) => a.running.name)));
     throw err;
   }
 
@@ -268,6 +299,8 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
     })();
     return stopping;
   };
+
+  stopRef.stop = stop;
 
   if (opts.installSignalHandlers ?? true) {
     for (const signal of signals) {

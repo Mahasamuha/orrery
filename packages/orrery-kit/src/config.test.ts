@@ -255,3 +255,41 @@ describe('parseRuntimeConfig valkey', () => {
     expect(problems.join('\n')).not.toContain('leaky-password');
   });
 });
+
+describe('parseRuntimeConfig edge cases', () => {
+  const tasksValkey = {
+    ...base,
+    ORRERY_MODULES: 'tasks',
+    ORRERY_VALKEY_URL: 'redis://valkey:6379',
+    ORRERY_TASKS_VALKEY_USER: 'tasks',
+    ORRERY_TASKS_SEAL_KEY_FILE: '/run/secrets/tasks_seal',
+  };
+
+  it('treats a whitespace-only ORRERY_VALKEY_URL as unset', () => {
+    const cfg = parseRuntimeConfig({ ...base, ORRERY_VALKEY_URL: '   ' }, available);
+    expect(cfg.valkeyUrl).toBeUndefined();
+    expect(cfg.modules.every((m) => m.valkey === undefined)).toBe(true);
+  });
+
+  it('treats a whitespace-only PASSWORD_FILE as unset and uses PASSWORD', () => {
+    const cfg = parseRuntimeConfig(
+      {
+        ...tasksValkey,
+        ORRERY_TASKS_VALKEY_PASSWORD_FILE: ' ',
+        ORRERY_TASKS_VALKEY_PASSWORD: 'pw-value',
+      },
+      available,
+    );
+    expect(cfg.modules[0]?.valkey?.password).toEqual({ value: 'pw-value' });
+  });
+
+  it('rejects a whitespace-only PASSWORD without echoing it', () => {
+    const p = problemsFor({ ...tasksValkey, ORRERY_TASKS_VALKEY_PASSWORD: '   ' }).join('\n');
+    expect(p).toMatch(/ORRERY_TASKS_VALKEY_PASSWORD must not be blank/);
+  });
+
+  it.each(['my_mod', 'Tasks', '1abc', '-x', 'a'.repeat(64)])('rejects module name %s', (name) => {
+    const p = problemsFor({ ...base, ORRERY_MODULES: name }).join('\n');
+    expect(p).toMatch(/ORRERY_MODULES: ".*" must match/);
+  });
+});

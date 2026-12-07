@@ -41,7 +41,7 @@ export interface TraceInfo {
 }
 
 // ---------------------------------------------------------------------------
-// Ports (stubbed in Step 2; Valkey/libsodium implementations come later)
+// Ports (Valkey-backed credential store and worker registry exist; link signer still stubbed)
 // ---------------------------------------------------------------------------
 
 /** A decrypted backend credential. Lives in memory only for the duration of a call. */

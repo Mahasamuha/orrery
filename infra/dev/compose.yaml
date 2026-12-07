@@ -25,7 +25,7 @@ services:
     environment:
       VALKEY_ADMIN_PASSWORD: ${VALKEY_ADMIN_PASSWORD:?run gen-acl.sh}
     ports:
-      - '127.0.0.1:16379:6379'
+      - '127.0.0.1:${ORRERY_VALKEY_PORT:-16379}:6379'
   traefik:
     image: traefik:v3.8
     volumes:

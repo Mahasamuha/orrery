@@ -19,8 +19,15 @@ export function credentialKey(module: string, sub: string): string {
   return `${module}:cred:${Buffer.from(sub, 'utf8').toString('base64url')}`;
 }
 
+/**
+ * Sealed payload. `module` and `sub` bind the blob to its slot: sealing is anonymous
+ * (public-key only), so without them anyone able to write the keyspace could copy one user's
+ * blob under another user's key. `get` rejects any blob whose slot does not match.
+ */
 interface Stored {
   v: 1;
+  module: string;
+  sub: string;
   secret: string;
   expiresAt?: string;
   metadata?: Record<string, unknown>;
@@ -33,10 +40,13 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 /** Strict shape check. Throws messages that never include values. */
-function parseStored(json: string): BackendCredential {
+function parseStored(json: string, module: string, sub: string): BackendCredential {
   const raw: unknown = JSON.parse(json);
   if (!isPlainObject(raw)) throw new Error('stored credential is not an object');
   if (raw['v'] !== 1) throw new Error('unsupported stored credential version');
+  if (raw['module'] !== module || raw['sub'] !== sub) {
+    throw new Error('stored credential does not belong to this slot');
+  }
   const secret = raw['secret'];
   if (typeof secret !== 'string' || secret === '') {
     throw new Error('stored credential has no secret');
@@ -87,7 +97,7 @@ export class SealedCredentialStore implements CredentialStore {
 
     let credential: BackendCredential;
     try {
-      credential = parseStored(await unseal(stored, this.keys));
+      credential = parseStored(await unseal(stored, this.keys), this.module, sub);
     } catch (cause) {
       throw new Error('stored credential could not be read', { cause });
     }
@@ -104,7 +114,7 @@ export class SealedCredentialStore implements CredentialStore {
 
   async put(sub: string, credential: BackendCredential): Promise<void> {
     const key = credentialKey(this.module, sub);
-    const body: Stored = { v: 1, secret: credential.secret };
+    const body: Stored = { v: 1, module: this.module, sub, secret: credential.secret };
     if (credential.expiresAt !== undefined) body.expiresAt = credential.expiresAt.toISOString();
     if (credential.metadata !== undefined) body.metadata = { ...credential.metadata };
     const sealed = await seal(JSON.stringify(body), this.keys.publicKey);

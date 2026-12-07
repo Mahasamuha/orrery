@@ -1,8 +1,6 @@
 import type { OrreryLogger, WorkerRegistration, WorkerRegistry } from '../types.js';
 import type { KvClient } from './kv.js';
-
-const MODULE_RE = /^[a-z][a-z0-9-]{0,62}$/;
-const WORKER_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
+import { MODULE_NAME_RE, WORKER_ID_RE } from '../names.js';
 
 /**
  * The exact Traefik Redis-provider key for one worker's URL. Anything else written under
@@ -10,7 +8,7 @@ const WORKER_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
  * inputs are validated to make any other path impossible.
  */
 export function workerServerKey(module: string, workerId: string): string {
-  if (!MODULE_RE.test(module)) {
+  if (!MODULE_NAME_RE.test(module)) {
     throw new Error('invalid module name for worker registration');
   }
   if (!WORKER_ID_RE.test(workerId)) {
@@ -23,8 +21,8 @@ function assertHttpUrl(url: string): void {
   let parsed: URL;
   try {
     parsed = new URL(url);
-  } catch {
-    throw new Error('invalid worker url: not an absolute URL');
+  } catch (cause) {
+    throw new Error('invalid worker url: not an absolute URL', { cause });
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error('invalid worker url: must be http or https');
