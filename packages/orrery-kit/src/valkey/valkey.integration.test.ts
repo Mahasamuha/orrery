@@ -100,6 +100,11 @@ function connectAs(username: string, password: string): Promise<KvClient> {
   return connectKv({ url: URL_ENV, username, password, clientName: `it-${username}` });
 }
 
+// CI sets ORRERY_IT_REQUIRED so a misconfigured job fails instead of silently skipping.
+if (process.env['ORRERY_IT_REQUIRED'] === '1' && !process.env['ORRERY_IT_VALKEY_URL']) {
+  throw new Error('ORRERY_IT_REQUIRED is set but ORRERY_IT_VALKEY_URL is not');
+}
+
 describe.skipIf(!process.env['ORRERY_IT_VALKEY_URL'])('Valkey integration', () => {
   let admin: Awaited<ReturnType<typeof openAdmin>>;
   let tmpDir: string;
