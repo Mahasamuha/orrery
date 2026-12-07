@@ -1,0 +1,268 @@
+import { describe, expect, expectTypeOf, it } from 'vitest';
+import { z } from 'zod';
+import type { StandardSchemaV1 } from '@standard-schema/spec';
+import { defineModule, loadManifest, ManifestError } from './manifest.js';
+import type { ModuleManifest } from './manifest.js';
+import { OrreryModule } from './module.js';
+import { OrreryTool } from './tool.js';
+import type { BackendCredential, OrreryUser, ScopeDefinition, ToolContext } from './types.js';
+
+interface TasksClient {
+  list(): string[];
+}
+interface OtherClient {
+  other(): number;
+}
+
+class TasksModule extends OrreryModule<TasksClient> {
+  readonly name: string = 'tasks';
+  readonly displayName: string = 'Tasks';
+  readonly scopes: readonly ScopeDefinition[] = [
+    { name: 'tasks.read', description: 'Read tasks' },
+    { name: 'tasks.write', description: 'Write tasks' },
+  ];
+  createBackendClient(_c: BackendCredential, _u: OrreryUser): TasksClient {
+    return { list: () => [] };
+  }
+}
+
+const listSchema = z.object({ limit: z.number().optional() });
+const createSchema = z.object({ title: z.string() });
+
+class ListTasks extends OrreryTool<typeof listSchema, TasksClient> {
+  readonly name: string = 'list_tasks';
+  readonly description: string = 'List tasks';
+  readonly input = listSchema;
+  readonly requiredScopes: readonly string[] = ['tasks.read'];
+  async execute(input: { limit?: number | undefined }, ctx: ToolContext<TasksClient>) {
+    const backend = await ctx.backend();
+    return backend.list().slice(0, input.limit);
+  }
+}
+
+class CreateTask extends OrreryTool<typeof createSchema, TasksClient> {
+  readonly name: string = 'create_task';
+  readonly description: string = 'Create a task';
+  readonly input = createSchema;
+  readonly requiredScopes: readonly string[] = ['tasks.write'];
+  override readonly timeout: number = 5000;
+  async execute(input: { title: string }) {
+    return Promise.resolve(input.title);
+  }
+}
+
+/** Builds a tool class with overrides, for validation tests. */
+function toolWith(
+  overrides: Record<string, unknown>,
+): new () => OrreryTool<StandardSchemaV1, TasksClient> {
+  return class extends ListTasks {
+    constructor() {
+      super();
+      Object.assign(this, overrides);
+    }
+  };
+}
+
+function moduleWith(overrides: Record<string, unknown>): new () => OrreryModule<TasksClient> {
+  return class extends TasksModule {
+    constructor() {
+      super();
+      Object.assign(this, overrides);
+    }
+  };
+}
+
+function problemsOf(fn: () => unknown): readonly string[] {
+  try {
+    fn();
+  } catch (err) {
+    if (err instanceof ManifestError) return err.problems;
+    throw err;
+  }
+  throw new Error('expected ManifestError');
+}
+
+describe('loadManifest', () => {
+  it('instantiates module and tools on the happy path', () => {
+    const loaded = loadManifest(
+      defineModule({ module: TasksModule, tools: [ListTasks, CreateTask] }),
+    );
+    expect(loaded.module).toBeInstanceOf(TasksModule);
+    expect(loaded.tools.map((t) => t.name)).toEqual(['list_tasks', 'create_task']);
+  });
+
+  it.each([
+    ['bad module name', moduleWith({ name: 'Tasks!' }), [ListTasks], /module.*name/],
+    ['empty displayName', moduleWith({ displayName: ' ' }), [ListTasks], /displayName/],
+    [
+      'non-function createBackendClient',
+      moduleWith({ createBackendClient: 1 }),
+      [ListTasks],
+      /createBackendClient/,
+    ],
+    [
+      'duplicate scope',
+      moduleWith({
+        scopes: [
+          { name: 'tasks.read', description: 'a' },
+          { name: 'tasks.read', description: 'b' },
+        ],
+      }),
+      [ListTasks],
+      /more than once/,
+    ],
+    [
+      'empty scope name',
+      moduleWith({ scopes: [{ name: '', description: 'a' }] }),
+      [ListTasks],
+      /empty or missing name/,
+    ],
+    [
+      'bad scope name',
+      moduleWith({ scopes: [{ name: 'Tasks Read', description: 'a' }] }),
+      [ListTasks],
+      /scope "Tasks Read" must match/,
+    ],
+    [
+      'empty scope description',
+      moduleWith({ scopes: [{ name: 'tasks.read', description: '' }] }),
+      [ListTasks],
+      /non-empty description/,
+    ],
+    ['no tools', TasksModule, [], /at least one tool/],
+    ['bad tool name', TasksModule, [toolWith({ name: 'has space' })], /name "has space"/],
+    ['empty description', TasksModule, [toolWith({ description: '' })], /description/],
+    ['bad input', TasksModule, [toolWith({ input: {} })], /input must be a Standard Schema/],
+    ['bad output', TasksModule, [toolWith({ output: { '~standard': {} } })], /output, if set/],
+    [
+      'undeclared scope',
+      TasksModule,
+      [toolWith({ requiredScopes: ['tasks.admin'] })],
+      /"list_tasks".*"tasks.admin"/,
+    ],
+    ['zero timeout', TasksModule, [toolWith({ timeout: 0 })], /timeout/],
+    ['fractional timeout', TasksModule, [toolWith({ timeout: 1.5 })], /timeout/],
+    ['infinite timeout', TasksModule, [toolWith({ timeout: Infinity })], /timeout/],
+    [
+      'non-boolean needsCredential',
+      TasksModule,
+      [toolWith({ needsCredential: 'yes' })],
+      /needsCredential/,
+    ],
+    [
+      'non-function execute',
+      TasksModule,
+      [toolWith({ execute: null })],
+      /execute must be a function/,
+    ],
+  ])('reports %s', (_label, mod, tools, pattern) => {
+    const problems = problemsOf(() => loadManifest({ module: mod, tools }));
+    expect(problems.some((p) => pattern.test(p))).toBe(true);
+  });
+
+  it('reports duplicate tool names', () => {
+    const problems = problemsOf(() =>
+      loadManifest({ module: TasksModule, tools: [ListTasks, ListTasks] }),
+    );
+    expect(problems).toContainEqual(expect.stringMatching(/duplicate tool name/));
+  });
+
+  it('accepts a valid output schema and timeout', () => {
+    const tool = toolWith({ output: z.string(), timeout: 1000 });
+    expect(() => loadManifest({ module: TasksModule, tools: [tool] })).not.toThrow();
+  });
+
+  it('reports multiple problems together in one error', () => {
+    const manifest = {
+      module: moduleWith({ displayName: '' }),
+      tools: [toolWith({ description: '' }), toolWith({ name: 'bad name', timeout: -1 })],
+    };
+    let caught: unknown;
+    try {
+      loadManifest(manifest);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(ManifestError);
+    const err = caught as ManifestError;
+    expect(err.problems.length).toBeGreaterThanOrEqual(4);
+    expect(err.message.split('\n')[0]).toMatch(/Invalid module manifest/);
+    for (const p of err.problems) expect(err.message).toContain(p);
+  });
+
+  it('reports a throwing constructor with the first error as cause', () => {
+    const boom1 = new Error('boom1');
+    const boom2 = new Error('boom2');
+    class BadTool extends ListTasks {
+      constructor() {
+        super();
+        throw boom1;
+      }
+    }
+    class WorseTool extends ListTasks {
+      constructor() {
+        super();
+        throw boom2;
+      }
+    }
+    let caught: unknown;
+    try {
+      loadManifest({ module: TasksModule, tools: [BadTool, WorseTool] });
+    } catch (err) {
+      caught = err;
+    }
+    const err = caught as ManifestError;
+    expect(err).toBeInstanceOf(ManifestError);
+    expect(err.cause).toBe(boom1);
+    expect(err.problems.some((p) => p.includes('BadTool') && p.includes('boom1'))).toBe(true);
+    expect(err.problems.some((p) => p.includes('WorseTool') && p.includes('boom2'))).toBe(true);
+  });
+
+  it('reports a throwing module constructor', () => {
+    const boom = new Error('mod boom');
+    class BadModule extends TasksModule {
+      constructor() {
+        super();
+        throw boom;
+      }
+    }
+    let caught: unknown;
+    try {
+      loadManifest({ module: BadModule, tools: [ListTasks] });
+    } catch (err) {
+      caught = err;
+    }
+    expect((caught as ManifestError).cause).toBe(boom);
+    expect((caught as ManifestError).problems[0]).toContain('BadModule');
+  });
+});
+
+describe('defineModule', () => {
+  it('returns a frozen object', () => {
+    const m = defineModule({ module: TasksModule, tools: [ListTasks] });
+    expect(Object.isFrozen(m)).toBe(true);
+    expect(Object.isFrozen(m.tools)).toBe(true);
+  });
+});
+
+describe('types', () => {
+  it('accepts concrete tools whose B matches the module', () => {
+    const m = defineModule({ module: TasksModule, tools: [ListTasks, CreateTask] });
+    expectTypeOf(m).toEqualTypeOf<ModuleManifest<TasksClient>>();
+  });
+
+  it('rejects a tool whose B differs from the module', () => {
+    class WrongTool extends OrreryTool<typeof listSchema, OtherClient> {
+      readonly name: string = 'wrong';
+      readonly description: string = 'x';
+      readonly input = listSchema;
+      readonly requiredScopes: readonly string[] = [];
+      async execute(_input: unknown, ctx: ToolContext<OtherClient>) {
+        return (await ctx.backend()).other();
+      }
+    }
+    // @ts-expect-error tool backend type OtherClient does not match module's TasksClient
+    defineModule({ module: TasksModule, tools: [WrongTool] });
+    expect(true).toBe(true);
+  });
+});

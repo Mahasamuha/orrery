@@ -1,0 +1,189 @@
+import type { StandardSchemaV1 } from '@standard-schema/spec';
+import type { OrreryModule } from './module.js';
+import type { OrreryTool } from './tool.js';
+
+export interface ModuleManifest<B = unknown> {
+  readonly module: new () => OrreryModule<B>;
+  readonly tools: readonly (new () => OrreryTool<StandardSchemaV1, B>)[];
+}
+
+export interface LoadedModule<B = unknown> {
+  readonly module: OrreryModule<B>;
+  readonly tools: readonly OrreryTool<StandardSchemaV1, B>[];
+}
+
+/** Identity plus freeze; the types tie each tool's backend type to the module's. */
+export function defineModule<B>(manifest: ModuleManifest<B>): ModuleManifest<B> {
+  return Object.freeze({ ...manifest, tools: Object.freeze([...manifest.tools]) });
+}
+
+export class ManifestError extends Error {
+  readonly problems: readonly string[];
+
+  constructor(moduleLabel: string, problems: readonly string[], options?: { cause?: unknown }) {
+    super(
+      [
+        `Invalid module manifest ${moduleLabel}: ${String(problems.length)} problem(s)`,
+        ...problems.map((p) => `  - ${p}`),
+      ].join('\n'),
+      options,
+    );
+    this.name = 'ManifestError';
+    this.problems = problems;
+  }
+}
+
+const MODULE_NAME = /^[a-z][a-z0-9-]{0,62}$/;
+const SCOPE_NAME = /^[a-z][a-z0-9_.:-]*$/;
+const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
+
+function isNonEmptyString(v: unknown): v is string {
+  return typeof v === 'string' && v.trim().length > 0;
+}
+
+function isStandardSchema(v: unknown): boolean {
+  if (typeof v !== 'object' || v === null) return false;
+  const std = (v as { '~standard'?: unknown })['~standard'];
+  return (
+    typeof std === 'object' &&
+    std !== null &&
+    typeof (std as { validate?: unknown }).validate === 'function'
+  );
+}
+
+function describeError(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function instantiate<T>(
+  ctor: new () => T,
+  label: string,
+  problems: string[],
+  causes: unknown[],
+): T | undefined {
+  try {
+    return new ctor();
+  } catch (err) {
+    problems.push(`${label}: constructor threw: ${describeError(err)}`);
+    causes.push(err);
+    return undefined;
+  }
+}
+
+function validateModule(mod: OrreryModule, label: string, problems: string[]): Set<string> {
+  const declared = new Set<string>();
+  if (typeof mod.name !== 'string' || !MODULE_NAME.test(mod.name)) {
+    problems.push(`${label}: name ${JSON.stringify(mod.name)} must match ${String(MODULE_NAME)}`);
+  }
+  if (!isNonEmptyString(mod.displayName)) {
+    problems.push(`${label}: displayName must be a non-empty string`);
+  }
+  if (typeof mod.createBackendClient !== 'function') {
+    problems.push(`${label}: createBackendClient must be a function`);
+  }
+  if (!Array.isArray(mod.scopes)) {
+    problems.push(`${label}: scopes must be an array`);
+    return declared;
+  }
+  for (const [i, scope] of (mod.scopes as readonly unknown[]).entries()) {
+    const s = scope as { name?: unknown; description?: unknown } | null | undefined;
+    const name = s?.name;
+    if (!isNonEmptyString(name)) {
+      problems.push(`${label}: scope #${String(i)} has an empty or missing name`);
+      continue;
+    }
+    if (!SCOPE_NAME.test(name)) {
+      problems.push(`${label}: scope "${name}" must match ${String(SCOPE_NAME)}`);
+    }
+    if (declared.has(name)) {
+      problems.push(`${label}: scope "${name}" is declared more than once`);
+    }
+    declared.add(name);
+    if (!isNonEmptyString(s?.description)) {
+      problems.push(`${label}: scope "${name}" needs a non-empty description`);
+    }
+  }
+  return declared;
+}
+
+function validateTool(
+  tool: OrreryTool,
+  label: string,
+  declaredScopes: ReadonlySet<string>,
+  problems: string[],
+): void {
+  if (typeof tool.name !== 'string' || !TOOL_NAME.test(tool.name)) {
+    problems.push(`${label}: name ${JSON.stringify(tool.name)} must match ${String(TOOL_NAME)}`);
+  }
+  if (!isNonEmptyString(tool.description)) {
+    problems.push(`${label}: description must be a non-empty string`);
+  }
+  if (!isStandardSchema(tool.input)) {
+    problems.push(`${label}: input must be a Standard Schema ('~standard'.validate)`);
+  }
+  if (tool.output !== undefined && !isStandardSchema(tool.output)) {
+    problems.push(`${label}: output, if set, must be a Standard Schema ('~standard'.validate)`);
+  }
+  if (!Array.isArray(tool.requiredScopes)) {
+    problems.push(`${label}: requiredScopes must be an array`);
+  } else {
+    for (const scope of tool.requiredScopes as readonly unknown[]) {
+      if (typeof scope !== 'string' || !declaredScopes.has(scope)) {
+        problems.push(
+          `${label}: requires scope ${JSON.stringify(scope)} which the module does not declare`,
+        );
+      }
+    }
+  }
+  const timeout: unknown = tool.timeout;
+  if (timeout !== undefined && !(Number.isInteger(timeout) && (timeout as number) > 0)) {
+    problems.push(`${label}: timeout must be a positive finite integer (ms)`);
+  }
+  if (typeof (tool.needsCredential as unknown) !== 'boolean') {
+    problems.push(`${label}: needsCredential must be a boolean`);
+  }
+  if (typeof tool.execute !== 'function') {
+    problems.push(`${label}: execute must be a function`);
+  }
+}
+
+/**
+ * Instantiates the module and tool classes and validates them. Collects every problem and
+ * throws one ManifestError; otherwise returns the instances.
+ */
+export function loadManifest<B>(manifest: ModuleManifest<B>): LoadedModule<B> {
+  const problems: string[] = [];
+  const causes: unknown[] = [];
+
+  const moduleLabel = `module ${manifest.module.name || '<anonymous>'}`;
+  const mod = instantiate(manifest.module, moduleLabel, problems, causes);
+  const declared = mod ? validateModule(mod, moduleLabel, problems) : new Set<string>();
+
+  const tools: OrreryTool<StandardSchemaV1, B>[] = [];
+  if (manifest.tools.length === 0) {
+    problems.push(`${moduleLabel}: must declare at least one tool`);
+  }
+  const seen = new Set<string>();
+  for (const [i, ctor] of manifest.tools.entries()) {
+    const ctorLabel = `tool class ${ctor.name || `#${String(i)}`}`;
+    const tool = instantiate(ctor, ctorLabel, problems, causes);
+    if (!tool) continue;
+    tools.push(tool);
+    const label = typeof tool.name === 'string' && tool.name ? `tool "${tool.name}"` : ctorLabel;
+    if (typeof tool.name === 'string') {
+      if (seen.has(tool.name)) problems.push(`${label}: duplicate tool name`);
+      seen.add(tool.name);
+    }
+    validateTool(tool, label, declared, problems);
+  }
+
+  if (problems.length > 0 || !mod) {
+    // With several throwing constructors, cause is the first; the rest appear in problems.
+    throw new ManifestError(
+      moduleLabel,
+      problems,
+      causes.length > 0 ? { cause: causes[0] } : undefined,
+    );
+  }
+  return { module: mod, tools };
+}
