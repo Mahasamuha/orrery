@@ -3,10 +3,11 @@ import {
   BackendUnavailableError,
   ConflictError,
   CredentialRejectedError,
+  InvalidRequestError,
   NotFoundError,
   RateLimitedError,
 } from './classes.js';
-import { OrreryError } from './orrery-error.js';
+import type { OrreryError } from './orrery-error.js';
 
 const NETWORK_CODES = new Set([
   'ECONNREFUSED',
@@ -31,10 +32,20 @@ function isNetworkFailure(err: unknown): boolean {
 
 /** The SDK's fallback mapping. Every mapped error keeps the input as `cause`. */
 export function sdkMapError(err: unknown): OrreryError | undefined {
-  if (err instanceof OrreryError) return err;
   if (err instanceof BackendHttpError) {
     const { status } = err;
-    if (status === 401 || status === 403) return new CredentialRejectedError({ cause: err });
+    if (status === 401) return new CredentialRejectedError({ cause: err });
+    if (status === 403) {
+      // The credential is valid but lacks permission: re-linking would not help.
+      return new InvalidRequestError({
+        message: 'the service refused this operation: the linked account is not permitted to do it',
+        action:
+          'Do not retry the same call. Tell the user the linked account lacks permission for this.',
+        cause: err,
+      });
+    }
+    if (status === 400 || status === 422) return new InvalidRequestError({ cause: err });
+    if (status === 408) return new BackendUnavailableError({ cause: err });
     if (status === 404) return new NotFoundError({ cause: err });
     if (status === 409 || status === 412) return new ConflictError({ cause: err });
     if (status === 429) {

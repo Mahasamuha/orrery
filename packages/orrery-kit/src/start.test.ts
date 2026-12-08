@@ -44,7 +44,11 @@ async function freePort(): Promise<number> {
 
 function makeManifest(
   name: string,
-  opts: { broken?: boolean; echoCredential?: boolean } = {},
+  opts: {
+    broken?: boolean;
+    echoCredential?: boolean;
+    waitForAbort?: (signal: AbortSignal) => void;
+  } = {},
 ): ModuleManifest {
   class M extends OrreryModule {
     readonly name = name;
@@ -62,6 +66,15 @@ function makeManifest(
     readonly requiredScopes = opts.broken ? ['nope.missing'] : [`${name}.read`];
     override readonly needsCredential = opts.echoCredential === true;
     async execute(_input: unknown, ctx: ToolContext<{ secretLength: number }>): Promise<unknown> {
+      if (opts.waitForAbort) {
+        opts.waitForAbort(ctx.signal);
+        await new Promise<void>((resolve) => {
+          ctx.signal.addEventListener('abort', () => {
+            resolve();
+          });
+        });
+        return 'aborted';
+      }
       if (!opts.echoCredential) return `pong from ${name}`;
       const backend = await ctx.backend();
       return `secret length ${String(backend.secretLength)} from ${name}`;
@@ -126,6 +139,14 @@ interface Setup {
   ports: Record<string, number>;
 }
 
+/** Public hosts must be unique per module; both loopback names reach the 127.0.0.1 listener. */
+const LOOPBACK_HOSTS = ['localhost', '127.0.0.1'] as const;
+const hostForPort = new Map<number, string>();
+
+function baseUrl(port: number): string {
+  return `http://${hostForPort.get(port) ?? 'localhost'}:${String(port)}`;
+}
+
 async function setup(modules: readonly string[]): Promise<Setup> {
   const env: Record<string, string> = {
     ORRERY_MODULES: modules.join(','),
@@ -134,13 +155,15 @@ async function setup(modules: readonly string[]): Promise<Setup> {
     ORRERY_WORKER_ID: 'w1',
   };
   const ports: Record<string, number> = {};
-  for (const name of modules) {
+  for (const [index, name] of modules.entries()) {
     const port = await freePort();
     ports[name] = port;
+    const publicHost = LOOPBACK_HOSTS[index] ?? 'localhost';
+    hostForPort.set(port, publicHost);
     const prefix = `ORRERY_${name.toUpperCase()}_`;
     env[`${prefix}PORT`] = String(port);
     env[`${prefix}HOST`] = '127.0.0.1';
-    env[`${prefix}PUBLIC_URL`] = `http://localhost:${String(port)}`;
+    env[`${prefix}PUBLIC_URL`] = `http://${publicHost}:${String(port)}`;
   }
   return { env, ports };
 }
@@ -161,6 +184,7 @@ function baseOptions(
     warn,
     workerRegistryFor: () => registry,
     installSignalHandlers: false,
+    drainMs: 0,
     authFor: (config) =>
       createAsterismAuth({
         issuer: 'https://asterism.example.test',
@@ -175,7 +199,7 @@ function baseOptions(
 
 async function callPing(port: number, name: string, token: string | undefined): Promise<Response> {
   const tool = `${name}_ping`;
-  return await fetch(`http://localhost:${String(port)}/mcp`, {
+  return await fetch(`${baseUrl(port)}/mcp`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
@@ -304,15 +328,13 @@ describe('startOrrery over HTTP', () => {
       expect(bad.status).toBe(401);
       expect(await bad.text()).not.toContain(ASTERISM_ERROR_TEXT);
 
-      const health = await fetch(`http://localhost:${String(port)}/health`);
+      const health = await fetch(`${baseUrl(port)}/health`);
       expect(health.status).toBe(200);
 
-      const meta = await fetch(
-        `http://localhost:${String(port)}/.well-known/oauth-protected-resource/mcp`,
-      );
+      const meta = await fetch(`${baseUrl(port)}/.well-known/oauth-protected-resource/mcp`);
       expect(meta.status).toBe(200);
       expect(await meta.json()).toMatchObject({
-        resource: `http://localhost:${String(port)}/mcp`,
+        resource: `${baseUrl(port)}/mcp`,
         authorization_servers: ['https://asterism.example.test'],
       });
     }
@@ -363,7 +385,7 @@ describe('startOrrery lifecycle', () => {
       expect(opts.registry.registered.map((r) => r.module)).toEqual(['alpha']);
       expect(opts.registry.deregistered.map((r) => r.module)).toEqual(['alpha']);
       // Alpha's port is free again.
-      await expect(fetch(`http://localhost:${String(ports['alpha'])}/health`)).rejects.toThrow();
+      await expect(fetch(`${baseUrl(ports['alpha'] ?? 0)}/health`)).rejects.toThrow();
     } finally {
       await new Promise<void>((resolve) =>
         blocker.close(() => {
@@ -467,8 +489,8 @@ describe('startOrrery Valkey ports', () => {
     await orrery.stop();
     expect(events).toEqual([
       'deregister:alpha',
-      'ports.close:alpha',
       'deregister:beta',
+      'ports.close:alpha',
       'ports.close:beta',
     ]);
     expect(opts.warn).not.toHaveBeenCalled();
@@ -575,13 +597,13 @@ describe('startOrrery Valkey ports', () => {
     ).rejects.toThrow('register boom');
     expect(events).toEqual([
       'deregister:alpha',
-      'ports.close:alpha',
       'deregister:beta',
+      'ports.close:alpha',
       'ports.close:beta',
     ]);
     expect(made.get('alpha')?.close).toHaveBeenCalledTimes(1);
     expect(beta.close).toHaveBeenCalledTimes(1);
-    await expect(fetch(`http://localhost:${String(ports['beta'])}/health`)).rejects.toThrow();
+    await expect(fetch(`${baseUrl(ports['beta'] ?? 0)}/health`)).rejects.toThrow();
   });
 
   it('keeps stopping and logs when a ports.close rejects', async () => {
@@ -668,7 +690,7 @@ describe('startOrrery Valkey ports', () => {
         await vi.waitFor(() => {
           expect(made.get('alpha')?.close).toHaveBeenCalledTimes(1);
         });
-        await expect(fetch(`http://localhost:${String(ports['alpha'])}/health`)).rejects.toThrow();
+        await expect(fetch(`${baseUrl(ports['alpha'] ?? 0)}/health`)).rejects.toThrow();
         expect(
           error.mock.calls.filter(([, msg]) => String(msg).includes('lost permanently')),
         ).toHaveLength(1);
@@ -689,5 +711,266 @@ describe('startOrrery Valkey ports', () => {
       {},
       'ORRERY_VALKEY_URL not set: using stub credential store and worker registry',
     );
+  });
+});
+
+describe('startOrrery shutdown behaviour', () => {
+  function trackedRegistry(events: string[], name: string): WorkerRegistry {
+    return {
+      register: () => Promise.resolve(),
+      deregister: () => {
+        events.push(`deregister:${name}`);
+        return Promise.resolve();
+      },
+    };
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  it('deregisters everything, drains, then closes servers', async () => {
+    const { env } = await setup(['alpha', 'beta']);
+    const events: string[] = [];
+    const opts = baseOptions([makeManifest('alpha'), makeManifest('beta')], env);
+    const orrery = await start({
+      ...opts,
+      drainMs: 5000,
+      workerRegistryFor: (name) => trackedRegistry(events, name),
+    });
+    for (const m of orrery.modules) {
+      const original = m.server.close.bind(m.server);
+      vi.spyOn(m.server, 'close').mockImplementation(async () => {
+        events.push(`close:${m.name}`);
+        await original();
+      });
+    }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const stopping = orrery.stop();
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(events).toEqual(['deregister:alpha', 'deregister:beta']);
+    await vi.advanceTimersByTimeAsync(1);
+    vi.useRealTimers();
+    await stopping;
+    expect(events).toEqual(['deregister:alpha', 'deregister:beta', 'close:alpha', 'close:beta']);
+  });
+
+  it('gives up after stopTimeoutMs, logs, and resolves', async () => {
+    const { env } = await setup(['alpha']);
+    const opts = baseOptions([makeManifest('alpha')], env);
+    const { logger, error } = fakeLogger();
+    const hung: WorkerRegistry = {
+      register: () => Promise.resolve(),
+      deregister: () => new Promise(() => undefined),
+    };
+    const orrery = await start({
+      ...opts,
+      logger,
+      stopTimeoutMs: 100,
+      workerRegistryFor: () => hung,
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const stopping = orrery.stop();
+    await vi.advanceTimersByTimeAsync(100);
+    await expect(stopping).resolves.toBeUndefined();
+    expect(error).toHaveBeenCalledWith({ timeoutMs: 100 }, expect.stringContaining('deadline'));
+  });
+
+  it('aborts ctx.signal of in-flight calls when stop() begins', async () => {
+    const { env, ports } = await setup(['alpha']);
+    let seen: AbortSignal | undefined;
+    let inFlight!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      inFlight = resolve;
+    });
+    const orrery = await start(
+      baseOptions(
+        [
+          makeManifest('alpha', {
+            waitForAbort: (signal) => {
+              seen = signal;
+              inFlight();
+            },
+          }),
+        ],
+        env,
+      ),
+    );
+    const call = callPing(ports['alpha'] ?? 0, 'alpha', 'good').catch(() => undefined);
+    await entered;
+    expect(seen?.aborted).toBe(false);
+    await orrery.stop();
+    expect(seen?.aborted).toBe(true);
+    await call;
+  });
+
+  it.each(['stdio', ''])('refuses to start when MCP_TRANSPORT is %j', async (value) => {
+    vi.stubEnv('MCP_TRANSPORT', value);
+    const { env } = await setup(['alpha']);
+    const openPorts = vi.fn<OpenPorts>();
+    const opts = baseOptions([makeManifest('alpha')], env);
+    await expect(startOrrery({ ...opts, openPorts })).rejects.toThrow(/MCP_TRANSPORT/);
+    expect(openPorts).not.toHaveBeenCalled();
+    expect(opts.registry.registered).toEqual([]);
+  });
+
+  it('accepts MCP_TRANSPORT=http', async () => {
+    vi.stubEnv('MCP_TRANSPORT', 'http');
+    const { env } = await setup(['alpha']);
+    const orrery = await start(baseOptions([makeManifest('alpha')], env));
+    expect(orrery.modules).toHaveLength(1);
+  });
+});
+
+describe('startOrrery startup aborts', () => {
+  function valkeyEnv2(env: Record<string, string>, names: readonly string[]) {
+    const out: Record<string, string> = { ...env, ORRERY_VALKEY_URL: 'redis://valkey:6379' };
+    for (const name of names) {
+      const prefix = `ORRERY_${name.toUpperCase()}_`;
+      out[`${prefix}VALKEY_USER`] = name;
+      out[`${prefix}VALKEY_PASSWORD`] = 'pw';
+      out[`${prefix}SEAL_KEY_FILE`] = `/run/secrets/${name}`;
+    }
+    return out;
+  }
+
+  function portsFor(events: string[], name: string, registry?: WorkerRegistry): ModulePorts {
+    return {
+      credentials: {
+        get: () => Promise.resolve(undefined),
+        put: () => Promise.resolve(),
+        delete: () => Promise.resolve(),
+      },
+      registry: registry ?? {
+        register: () => Promise.resolve(),
+        deregister: () => {
+          events.push(`deregister:${name}`);
+          return Promise.resolve();
+        },
+      },
+      close: () => {
+        events.push(`ports.close:${name}`);
+        return Promise.resolve();
+      },
+    };
+  }
+
+  function withoutRegistry(opts: ReturnType<typeof baseOptions>): StartOptions {
+    const { workerRegistryFor: _drop, registry: _registry, warn: _warn, ...rest } = opts;
+    return rest;
+  }
+
+  it('rejects and rolls back when Valkey is lost while opening a later module', async () => {
+    const { env } = await setup(['alpha', 'beta']);
+    const events: string[] = [];
+    const cause = new Error('NOPERM');
+    const onFatal = vi.fn();
+    const openPorts = vi.fn<OpenPorts>((_url, mod, _log, hooks) => {
+      if (mod.name === 'beta') hooks?.onFatal?.(cause);
+      return Promise.resolve(portsFor(events, mod.name));
+    });
+    const opts = baseOptions(
+      [makeManifest('alpha'), makeManifest('beta')],
+      valkeyEnv2(env, ['alpha', 'beta']),
+    );
+    const error: unknown = await startOrrery({
+      ...withoutRegistry(opts),
+      openPorts,
+      onFatal,
+    }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toMatch(/lost permanently during startup/);
+    expect((error as Error).cause).toBe(cause);
+    expect(events.sort()).toEqual(['ports.close:alpha', 'ports.close:beta']);
+    expect(onFatal).not.toHaveBeenCalled();
+  });
+
+  it('rejects and stops started modules when Valkey is lost after one is registered', async () => {
+    const { env, ports } = await setup(['alpha', 'beta']);
+    const events: string[] = [];
+    const cause = new Error('NOPERM');
+    const hooksByName = new Map<string, { onFatal?: (err: Error) => void }>();
+    const openPorts = vi.fn<OpenPorts>((_url, mod, _log, hooks) => {
+      hooksByName.set(mod.name, hooks ?? {});
+      const registry: WorkerRegistry | undefined =
+        mod.name === 'alpha'
+          ? {
+              register: () => {
+                hooksByName.get('alpha')?.onFatal?.(cause);
+                return Promise.resolve();
+              },
+              deregister: () => {
+                events.push('deregister:alpha');
+                return Promise.resolve();
+              },
+            }
+          : undefined;
+      return Promise.resolve(portsFor(events, mod.name, registry));
+    });
+    const opts = baseOptions(
+      [makeManifest('alpha'), makeManifest('beta')],
+      valkeyEnv2(env, ['alpha', 'beta']),
+    );
+    await expect(startOrrery({ ...withoutRegistry(opts), openPorts })).rejects.toMatchObject({
+      cause,
+    });
+    expect(events).toEqual(['deregister:alpha', 'ports.close:alpha', 'ports.close:beta']);
+    await expect(fetch(`${baseUrl(ports['alpha'] ?? 0)}/health`)).rejects.toThrow();
+  });
+
+  describe('signals', () => {
+    const previousExit = process.exitCode;
+    afterEach(() => {
+      process.exitCode = previousExit;
+    });
+
+    it('a SIGTERM during startup rolls back, rejects and sets exitCode', async () => {
+      const { env } = await setup(['alpha', 'beta']);
+      const events: string[] = [];
+      const before = process.listenerCount('SIGTERM');
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const openPorts = vi.fn<OpenPorts>(async (_url, mod) => {
+        if (mod.name === 'beta') await gate;
+        return portsFor(events, mod.name);
+      });
+      const opts = baseOptions(
+        [makeManifest('alpha'), makeManifest('beta')],
+        valkeyEnv2(env, ['alpha', 'beta']),
+      );
+      const starting = startOrrery({
+        ...withoutRegistry(opts),
+        openPorts,
+        installSignalHandlers: true,
+      });
+      const settled = starting.catch((e: unknown) => e);
+      await vi.waitFor(() => {
+        expect(openPorts).toHaveBeenCalledTimes(2);
+      });
+      process.emit('SIGTERM');
+      release();
+      const error = await settled;
+      expect((error as Error).message).toMatch(/aborted by SIGTERM/);
+      expect(process.exitCode).toBe(143);
+      expect(events.sort()).toEqual(['ports.close:alpha', 'ports.close:beta']);
+      expect(process.listenerCount('SIGTERM')).toBe(before);
+    });
+
+    it('a SIGTERM after startup stops and removes handlers', async () => {
+      const { env } = await setup(['alpha']);
+      const before = process.listenerCount('SIGTERM');
+      const opts = { ...baseOptions([makeManifest('alpha')], env), installSignalHandlers: true };
+      const orrery = await start(opts);
+      expect(process.listenerCount('SIGTERM')).toBe(before + 1);
+      process.emit('SIGTERM');
+      await vi.waitFor(() => {
+        expect(opts.registry.deregistered.map((r) => r.module)).toEqual(['alpha']);
+      });
+      expect(process.listenerCount('SIGTERM')).toBe(before);
+      await orrery.stop();
+    });
   });
 });

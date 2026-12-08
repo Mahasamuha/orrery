@@ -137,14 +137,19 @@ export class RateLimitedError extends OrreryError {
   }
 }
 
+export interface BackendUnavailableErrorOptions extends OrreryErrorBaseOptions {
+  /** Defaults to 'yes'. Use 'maybe' when the work may still have completed (e.g. a timeout). */
+  readonly retryable?: 'yes' | 'maybe';
+}
+
 export class BackendUnavailableError extends OrreryError {
-  constructor(options: OrreryErrorBaseOptions = {}) {
+  constructor(options: BackendUnavailableErrorOptions = {}) {
     super(
       'BACKEND_UNAVAILABLE',
       options.message ?? 'the service is temporarily unavailable',
       options.action ??
         'Retry later. If it keeps failing, tell the user the service appears to be down.',
-      'yes',
+      options.retryable ?? 'yes',
       { cause: options.cause },
     );
   }

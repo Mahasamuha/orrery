@@ -205,6 +205,40 @@ describe('connectKv', () => {
       await expect(kv.get('k')).rejects.toBe(boom);
     });
 
+    it('rejects a command that never settles after the default timeout', async () => {
+      vi.useFakeTimers();
+      try {
+        const { client, createClient } = setup();
+        client.get.mockReturnValue(new Promise(() => undefined));
+        const kv = await connectKv(opts, { createClient });
+        const result = expect(kv.get('k')).rejects.toThrow('Valkey command timed out');
+        await vi.advanceTimersByTimeAsync(1999);
+        expect(vi.getTimerCount()).toBe(1);
+        await vi.advanceTimersByTimeAsync(1);
+        await result;
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('honours commandTimeoutMs and clears the timer on success', async () => {
+      vi.useFakeTimers();
+      try {
+        const { client, createClient } = setup();
+        client.set.mockReturnValue(new Promise(() => undefined));
+        const kv = await connectKv({ ...opts, commandTimeoutMs: 50 }, { createClient });
+        const result = expect(kv.set('k', 'v')).rejects.toThrow('Valkey command timed out');
+        await vi.advanceTimersByTimeAsync(50);
+        await result;
+        client.del.mockResolvedValue(1);
+        await kv.del('k');
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('close is idempotent', async () => {
       const { client, createClient } = setup();
       const kv = await connectKv(opts, { createClient });

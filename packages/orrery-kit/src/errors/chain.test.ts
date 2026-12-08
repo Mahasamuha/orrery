@@ -3,7 +3,13 @@ import type { Span } from '@opentelemetry/api';
 import { describe, expect, it, vi } from 'vitest';
 import type { OrreryLogger } from '../types.js';
 import { BackendHttpError } from './backend-http-error.js';
-import { errorChain, logErrorChain, recordErrorChain, serializeChain } from './chain.js';
+import {
+  errorChain,
+  logErrorChain,
+  recordErrorChain,
+  scrubSecrets,
+  serializeChain,
+} from './chain.js';
 import { InternalError } from './classes.js';
 
 describe('errorChain / serializeChain', () => {
@@ -102,5 +108,44 @@ describe('recordErrorChain', () => {
     expect(() => {
       recordErrorChain(undefined, new Error('x'));
     }).not.toThrow();
+  });
+});
+
+describe('scrubSecrets', () => {
+  it('redacts Bearer and Basic credentials', () => {
+    expect(scrubSecrets('Authorization: Bearer abc123.def')).toBe(
+      'Authorization: Bearer [REDACTED]',
+    );
+    expect(scrubSecrets('Basic dXNlcjpwdw==')).toBe('Basic [REDACTED]');
+  });
+
+  it('redacts secret query params and keeps others', () => {
+    expect(scrubSecrets('GET https://h/x?api_key=k1&ok=1&Signature=s2#f')).toBe(
+      'GET https://h/x?api_key=[REDACTED]&ok=1&Signature=[REDACTED]#f',
+    );
+  });
+
+  it('redacts URL userinfo passwords', () => {
+    expect(scrubSecrets('connect redis://u:pw@h:6379/0')).toBe(
+      'connect redis://u:[REDACTED]@h:6379/0',
+    );
+  });
+
+  it('leaves plain text alone', () => {
+    expect(scrubSecrets('connect failed password=hunter2')).toBe('connect failed password=hunter2');
+  });
+
+  it('scrubs messages and stacks in the chain and on span events', () => {
+    const leaky = new Error('Bearer abc123 to https://u:pw@h/x?api_key=k1&ok=1');
+    const err = new InternalError({ cause: leaky });
+    const serialized = JSON.stringify(serializeChain(err));
+    for (const s of ['abc123', ':pw@', 'k1']) expect(serialized).not.toContain(s);
+    expect(serialized).toContain('ok=1');
+
+    const span = { recordException: vi.fn(), setStatus: vi.fn() };
+    recordErrorChain(span as unknown as Span, err);
+    const events = JSON.stringify(span.recordException.mock.calls);
+    for (const s of ['abc123', ':pw@', 'k1']) expect(events).not.toContain(s);
+    expect(events).toContain('ok=1');
   });
 });

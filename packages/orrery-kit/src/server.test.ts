@@ -4,6 +4,7 @@ import {
   PROTOCOL_VERSION_META_KEY,
 } from '@modelcontextprotocol/server';
 import type { TokenVerifier } from '@prefecthq/fastmcp-ts/server';
+import { request } from 'node:http';
 import { createServer } from 'node:net';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -117,18 +118,6 @@ class SlowTool extends OrreryTool<z.ZodObject<Record<string, never>>, { id: stri
   }
 }
 
-class OpenTool extends OrreryTool<z.ZodObject<Record<string, never>>, { id: string }> {
-  readonly name = 'open';
-  readonly description = 'no scopes required';
-  readonly input = z.object({});
-  readonly requiredScopes: readonly string[] = [];
-  override readonly needsCredential = false;
-
-  execute(): Promise<unknown> {
-    return Promise.resolve('open');
-  }
-}
-
 function fakeLogger(): OrreryLogger {
   const logger: OrreryLogger = {
     debug: vi.fn(),
@@ -140,10 +129,10 @@ function fakeLogger(): OrreryLogger {
   return logger;
 }
 
-function build(): ModuleServer<{ id: string }> {
+function build(authOverride?: TokenVerifier): ModuleServer<{ id: string }> {
   const loaded = loadManifest({
     module: FakeModule,
-    tools: [EchoTool, WriteTool, BoomTool, BadOutputTool, LinkedTool, SlowTool, OpenTool],
+    tools: [EchoTool, WriteTool, BoomTool, BadOutputTool, LinkedTool, SlowTool],
   });
   const credentials: CredentialStore = {
     get: vi.fn(() => Promise.resolve(undefined)),
@@ -153,7 +142,7 @@ function build(): ModuleServer<{ id: string }> {
   const linkSigner: LinkStateSigner = {
     issueLinkUrl: vi.fn((sub: string) => Promise.resolve(`https://link.example/start?sub=${sub}`)),
   };
-  const auth: TokenVerifier = {
+  const auth: TokenVerifier = authOverride ?? {
     verify: () => Promise.reject(new Error('unused: fetch() is driven with authInfo')),
   };
   return buildModuleServer(loaded, {
@@ -231,7 +220,6 @@ describe('buildModuleServer', () => {
     const res = await rpc(ms, 'tools/list', {}, ['fake.read']);
     const names = (res.result?.['tools'] as { name: string }[]).map((t) => t.name);
     expect(names).toContain('echo');
-    expect(names).toContain('open');
     expect(names).not.toContain('write');
   });
 
@@ -302,5 +290,89 @@ describe('buildModuleServer', () => {
     } finally {
       await ms.server.close();
     }
+  });
+});
+
+describe('origin and host guards (real listener)', () => {
+  const PUBLIC_HOST = 'fake.example.test';
+  const PUBLIC_ORIGIN = 'https://fake.example.test';
+
+  async function post(
+    port: number,
+    headers: Record<string, string>,
+  ): Promise<{ status: number; body: string }> {
+    return new Promise((resolve, reject) => {
+      const req = request(
+        {
+          host: '127.0.0.1',
+          port,
+          path: '/mcp',
+          method: 'POST',
+          headers: {
+            host: PUBLIC_HOST,
+            authorization: 'Bearer tok',
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+            ...headers,
+          },
+        },
+        (res) => {
+          let body = '';
+          res.on('data', (chunk: Buffer) => {
+            body += chunk.toString();
+          });
+          res.on('end', () => {
+            resolve({ status: res.statusCode ?? 0, body });
+          });
+        },
+      );
+      req.on('error', reject);
+      req.end('{"jsonrpc":"2.0","id":1,"method":"ping"}');
+    });
+  }
+
+  async function withServer(run: (port: number) => Promise<void>): Promise<void> {
+    const verifier: TokenVerifier = {
+      verify: (token) =>
+        Promise.resolve({
+          token,
+          clientId: 'c',
+          scopes: ['fake.read'],
+          expiresAt: Math.floor(Date.now() / 1000) + 600,
+          claims: { sub: 'user-1' },
+        }),
+    };
+    const ms = build(verifier);
+    const port = await freePort();
+    await ms.server.run({
+      transport: 'http',
+      host: '127.0.0.1',
+      port,
+      path: '/mcp',
+      stateless: true,
+    });
+    try {
+      await run(port);
+    } finally {
+      await ms.server.close();
+    }
+  }
+
+  it('accepts the public origin and no Origin, rejects any other origin', async () => {
+    await withServer(async (port) => {
+      const allowed = await post(port, { origin: PUBLIC_ORIGIN });
+      expect(allowed.status).not.toBe(403);
+      const none = await post(port, {});
+      expect(none.status).not.toBe(403);
+      const evil = await post(port, { origin: 'https://evil.example' });
+      expect(evil.status).toBe(403);
+    });
+  });
+
+  it('rejects an unexpected Host header', async () => {
+    await withServer(async (port) => {
+      const res = await post(port, { host: 'evil.example' });
+      expect(res.status).toBe(403);
+    });
   });
 });

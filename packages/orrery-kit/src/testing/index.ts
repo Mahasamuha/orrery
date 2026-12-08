@@ -1,5 +1,5 @@
 export { createFakeVerifier } from './fake-verifier.js';
-export type { FakeVerifier, IssueOptions } from './fake-verifier.js';
+export type { FakeVerifier, FakeVerifierOptions, IssueOptions } from './fake-verifier.js';
 export { FakeCredentialStore } from './fake-credential-store.js';
 export type { CredentialStoreCall } from './fake-credential-store.js';
 export { FakeLinkStateSigner } from './fake-link-signer.js';
@@ -9,3 +9,12 @@ export { fakeBackend } from './fake-backend.js';
 export type { FakeBackendCall } from './fake-backend.js';
 export { createTestClient } from './test-client.js';
 export type { TestClient, TestClientOptions, TestUser, ToolOutcome } from './test-client.js';
+export { createHttpTestServer } from './http-test-server.js';
+export type {
+  HttpCallOptions,
+  HttpRequestOptions,
+  HttpResponse,
+  HttpTestServer,
+  HttpTestServerOptions,
+  HttpToolResponse,
+} from './http-test-server.js';

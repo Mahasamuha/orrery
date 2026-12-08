@@ -1,16 +1,22 @@
 import pino from 'pino';
 import type { OrreryLogger, OrreryRuntimeConfig } from './types.js';
 
-const REDACT_PATHS = [
+// pino wildcards match exactly one level each, so depth is spelled out (`*.*.x` = two deep).
+const SECRET_KEYS = [
   'authorization',
-  '*.authorization',
-  'headers.authorization',
-  'headers.cookie',
-  '*.secret',
+  'password',
+  'secret',
+  'privateKey',
+  'apiKey',
   'credential',
-  '*.credential',
   'token',
-  '*.token',
+];
+const REDACT_PATHS = [
+  ...SECRET_KEYS,
+  ...SECRET_KEYS.map((k) => `*.${k}`),
+  ...SECRET_KEYS.map((k) => `*.*.${k}`),
+  'headers.cookie',
+  '*.headers.cookie',
 ];
 
 function wrap(logger: pino.Logger): OrreryLogger {

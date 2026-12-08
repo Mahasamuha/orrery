@@ -11,6 +11,7 @@ export {
   RateLimitedError,
 } from './classes.js';
 export type {
+  BackendUnavailableErrorOptions,
   LinkErrorOptions,
   NotFoundErrorOptions,
   OrreryErrorBaseOptions,
@@ -21,6 +22,12 @@ export type { BackendHttpErrorOptions } from './backend-http-error.js';
 export { RenderedToolError } from './rendered-tool-error.js';
 export { renderError } from './render.js';
 export type { RenderContext } from './render.js';
-export { errorChain, logErrorChain, recordErrorChain, serializeChain } from './chain.js';
+export {
+  errorChain,
+  logErrorChain,
+  recordErrorChain,
+  scrubSecrets,
+  serializeChain,
+} from './chain.js';
 export type { SerializedError } from './chain.js';
 export { sdkMapError } from './map.js';

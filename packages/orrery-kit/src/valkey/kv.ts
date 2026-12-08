@@ -19,4 +19,6 @@ export interface KvConnectionOptions {
   readonly password: string;
   /** Client name shown in CLIENT LIST, e.g. `orrery-tasks`. */
   readonly clientName: string;
+  /** Per-command timeout (get/set/del/ping). Default 2000. Guards against half-open sockets. */
+  readonly commandTimeoutMs?: number;
 }

@@ -158,4 +158,8 @@ export interface OrreryRuntimeConfig {
   /** Modules selected by ORRERY_MODULES, in order given. */
   readonly modules: readonly ModuleRuntimeConfig[];
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
+  /** ORRERY_SHUTDOWN_DRAIN_MS: wait after deregistering so the router stops sending traffic. Default 3000. */
+  readonly shutdownDrainMs: number;
+  /** ORRERY_SHUTDOWN_TIMEOUT_MS: hard deadline for stop(). Default 30000. */
+  readonly shutdownTimeoutMs: number;
 }

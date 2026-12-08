@@ -3,7 +3,6 @@
  * The model only ever sees a rendered message; the full error chain goes to logs and the span.
  */
 import { trace } from '@opentelemetry/api';
-import { ProtocolError } from '@modelcontextprotocol/server';
 import type { McpContext } from '@prefecthq/fastmcp-ts/server';
 import { userFromAccessToken } from './auth/asterism.js';
 import {
@@ -30,10 +29,13 @@ import type {
   ToolContext,
 } from './types.js';
 
+/** Applied when a tool declares no timeout. */
+export const DEFAULT_TOOL_TIMEOUT_MS = 30_000;
+
 export interface BoundaryTool<B> {
   readonly name: string;
   readonly needsCredential: boolean;
-  /** Milliseconds. */
+  /** Milliseconds; undefined means DEFAULT_TOOL_TIMEOUT_MS. */
   readonly timeout: number | undefined;
   execute(input: unknown, ctx: ToolContext<B>): Promise<unknown>;
   /** Tool-level error mapper. */
@@ -51,6 +53,8 @@ export interface BoundaryDeps<B> {
   readonly moduleMapError: ErrorMapper | undefined;
   /** The FastMCP instance's getContext. */
   getContext(): McpContext;
+  /** Aborts every in-flight tool's `ctx.signal` (e.g. on server shutdown). */
+  readonly shutdownSignal?: AbortSignal;
 }
 
 /** Runs one mapper; a throwing mapper is a bug: log it and treat as "no mapping". */
@@ -155,58 +159,71 @@ export function createToolHandler<B>(
         sub,
       });
 
-      let credential: BackendCredential | undefined;
-      if (tool.needsCredential) {
-        credential = await deps.credentials.get(sub);
-        if (credential === undefined) throw new LinkRequiredError();
-      }
-
-      let backendPromise: Promise<B> | undefined;
-      const backend = (): Promise<B> => {
-        if (!tool.needsCredential || credential === undefined) {
-          return Promise.reject(
-            new Error(
-              `tool "${tool.name}" declared needsCredential: false but requested a backend`,
-            ),
-          );
-        }
-        backendPromise ??= (async () => deps.createBackend(credential, user))();
-        return backendPromise;
-      };
-
+      const timeoutMs = tool.timeout ?? DEFAULT_TOOL_TIMEOUT_MS;
+      let timedOut = false;
       const controller = new AbortController();
-      const ctx: ToolContext<B> = {
-        user,
-        backend,
-        log,
-        trace: traceInfo,
-        correlationId,
-        signal: controller.signal,
-      };
+      const signal =
+        deps.shutdownSignal === undefined
+          ? controller.signal
+          : AbortSignal.any([controller.signal, deps.shutdownSignal]);
 
-      const run = tool.execute(args, ctx);
-      if (tool.timeout === undefined) return await run;
-
-      const timeoutMs = tool.timeout;
+      // The timer covers the credential lookup and backend construction as well as execute.
       const timeoutPromise = new Promise<never>((_resolve, reject) => {
         timer = setTimeout(() => {
           const reason = new Error(`tool "${tool.name}" timed out after ${String(timeoutMs)}ms`);
           reason.name = 'TimeoutError';
+          timedOut = true;
           controller.abort(reason);
           reject(
             new BackendUnavailableError({
               message: `the operation timed out after ${formatSeconds(timeoutMs)} seconds`,
+              action:
+                'The operation may still have completed. Check the current state before retrying, especially for writes.',
+              retryable: 'maybe',
               cause: reason,
             }),
           );
         }, timeoutMs);
       });
+
+      const run = (async (): Promise<unknown> => {
+        let credential: BackendCredential | undefined;
+        if (tool.needsCredential) {
+          credential = await deps.credentials.get(user.sub);
+          if (credential === undefined) throw new LinkRequiredError();
+        }
+
+        let backendPromise: Promise<B> | undefined;
+        const backend = (): Promise<B> => {
+          if (!tool.needsCredential || credential === undefined) {
+            return Promise.reject(
+              new Error(
+                `tool "${tool.name}" declared needsCredential: false but requested a backend`,
+              ),
+            );
+          }
+          backendPromise ??= (async () => deps.createBackend(credential, user))();
+          return backendPromise;
+        };
+
+        const ctx: ToolContext<B> = {
+          user,
+          backend,
+          log,
+          trace: traceInfo,
+          correlationId,
+          signal,
+        };
+        return tool.execute(args, ctx);
+      })();
+      // If the timeout wins, a later rejection of `run` must not become unhandled.
+      run.catch((lateErr: unknown) => {
+        if (timedOut) logErrorChain(log, lateErr, {}, 'tool failed after it had timed out');
+      });
       return await Promise.race([run, timeoutPromise]);
     } catch (err) {
-      if (err instanceof ProtocolError) {
-        log.debug({ code: err.code }, 'protocol error rethrown');
-        throw err;
-      }
+      // A ProtocolError caught here came from tool/backend code (FastMCP validates input and
+      // scopes before the handler), so it is mapped and rendered like any other error.
       let resolved = resolveError(err, tool, deps, log);
       resolved = await withLinkUrl(resolved, sub, deps.linkSigner, log);
       logErrorChain(log, resolved, { code: resolved.code }, 'tool call failed');

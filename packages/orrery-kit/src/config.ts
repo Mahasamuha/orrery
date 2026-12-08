@@ -15,10 +15,28 @@ export class ConfigError extends Error {
 
 type Env = Readonly<Record<string, string | undefined>>;
 
+export const DEFAULT_SHUTDOWN_DRAIN_MS = 3000;
+export const DEFAULT_SHUTDOWN_TIMEOUT_MS = 30000;
+
 const LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const;
 
 function isLogLevel(value: string): value is OrreryRuntimeConfig['logLevel'] {
   return (LOG_LEVELS as readonly string[]).includes(value);
+}
+
+/** Matches what asterism-verify accepts for plain http (jwks-cache.js assertSecureUrl). */
+function isLoopbackHostname(hostname: string): boolean {
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
+}
+
+function parseNonNegativeInt(env: Env, key: string, fallback: number, problems: string[]): number {
+  const raw = env[key]?.trim();
+  if (!raw) return fallback;
+  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) {
+    problems.push(`${key} must be a non-negative integer (got "${raw}")`);
+    return fallback;
+  }
+  return Number(raw);
 }
 
 function parseHttpUrl(value: string): URL | undefined {
@@ -186,11 +204,31 @@ export function parseRuntimeConfig(env: Env, available: readonly string[]): Orre
   let asterismIssuer = '';
   if (!issuerRaw) {
     problems.push('ORRERY_ASTERISM_ISSUER is required');
-  } else if (!parseHttpUrl(issuerRaw)) {
-    problems.push(`ORRERY_ASTERISM_ISSUER must be an absolute http(s) URL (got "${issuerRaw}")`);
   } else {
-    asterismIssuer = issuerRaw;
+    const issuerUrl = parseHttpUrl(issuerRaw);
+    if (!issuerUrl) {
+      problems.push(`ORRERY_ASTERISM_ISSUER must be an absolute http(s) URL (got "${issuerRaw}")`);
+    } else if (issuerUrl.protocol !== 'https:' && !isLoopbackHostname(issuerUrl.hostname)) {
+      problems.push(
+        `ORRERY_ASTERISM_ISSUER must use https (http is only allowed for loopback hosts) (got "${issuerRaw}")`,
+      );
+    } else {
+      asterismIssuer = issuerRaw;
+    }
   }
+
+  const shutdownDrainMs = parseNonNegativeInt(
+    env,
+    'ORRERY_SHUTDOWN_DRAIN_MS',
+    DEFAULT_SHUTDOWN_DRAIN_MS,
+    problems,
+  );
+  const shutdownTimeoutMs = parseNonNegativeInt(
+    env,
+    'ORRERY_SHUTDOWN_TIMEOUT_MS',
+    DEFAULT_SHUTDOWN_TIMEOUT_MS,
+    problems,
+  );
 
   const levelRaw = env['ORRERY_LOG_LEVEL']?.trim();
   let logLevel: OrreryRuntimeConfig['logLevel'] = 'info';
@@ -208,6 +246,8 @@ export function parseRuntimeConfig(env: Env, available: readonly string[]): Orre
 
   const modules: ModuleRuntimeConfig[] = [];
   const portOwners = new Map<number, string>();
+  const audienceOwners = new Map<string, string>();
+  const hostOwners = new Map<string, string>();
   for (const name of names) {
     if (!MODULE_NAME_RE.test(name) || !available.includes(name)) continue;
     const mod = parseModule(name, env, problems, valkeyEnabled);
@@ -220,9 +260,33 @@ export function parseRuntimeConfig(env: Env, available: readonly string[]): Orre
     } else {
       portOwners.set(mod.port, name);
     }
+    const audienceOwner = audienceOwners.get(mod.audience);
+    if (audienceOwner !== undefined) {
+      problems.push(
+        `${envPrefix(name)}AUDIENCE "${mod.audience}" is already used by module "${audienceOwner}"`,
+      );
+    } else {
+      audienceOwners.set(mod.audience, name);
+    }
+    const publicHost = new URL(mod.publicUrl).hostname;
+    const hostOwner = hostOwners.get(publicHost);
+    if (hostOwner !== undefined) {
+      problems.push(
+        `${envPrefix(name)}PUBLIC_URL host "${publicHost}" is already used by module "${hostOwner}"`,
+      );
+    } else {
+      hostOwners.set(publicHost, name);
+    }
     modules.push(mod);
   }
 
   if (problems.length > 0) throw new ConfigError(problems);
-  return { asterismIssuer, ...(valkeyUrl ? { valkeyUrl } : {}), modules, logLevel };
+  return {
+    asterismIssuer,
+    ...(valkeyUrl ? { valkeyUrl } : {}),
+    modules,
+    logLevel,
+    shutdownDrainMs,
+    shutdownTimeoutMs,
+  };
 }

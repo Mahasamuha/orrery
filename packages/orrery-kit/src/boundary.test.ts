@@ -2,7 +2,7 @@ import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server';
 import type { McpContext } from '@prefecthq/fastmcp-ts/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
-import { createToolHandler } from './boundary.js';
+import { DEFAULT_TOOL_TIMEOUT_MS, createToolHandler } from './boundary.js';
 import type { BoundaryDeps, BoundaryTool } from './boundary.js';
 import {
   BackendHttpError,
@@ -161,7 +161,7 @@ describe('createToolHandler: success and credentials', () => {
     expect(seen?.correlationId).toBe('4bf92f35');
   });
 
-  it('builds the backend once across calls', async () => {
+  it('builds the backend once per call and shares it within the call', async () => {
     const { deps, createBackend } = setup();
     const handler = createToolHandler(
       makeTool(async (_input, ctx) => {
@@ -196,6 +196,120 @@ describe('createToolHandler: success and credentials', () => {
     expect(err.message).toContain('Tasks: something went wrong inside this module');
     expect(credentialsGet).not.toHaveBeenCalled();
     expect(JSON.stringify(entries)).toContain('needsCredential: false');
+  });
+});
+
+describe('createToolHandler: backend and identity', () => {
+  it('renders a rejecting createBackend as InternalError without leaking the message', async () => {
+    const { deps, entries } = setup({
+      createBackend: () => Promise.reject(new Error('dial tcp 10.0.0.5: secret-host refused')),
+    });
+    const handler = createToolHandler(
+      makeTool((_i, ctx) => ctx.backend()),
+      deps,
+    );
+    const err = await rendered(handler({}));
+    expect(err.message).toContain('Tasks: something went wrong inside this module');
+    expect(err.message).not.toContain('secret-host');
+    expect(JSON.stringify(entries)).toContain('secret-host');
+  });
+
+  it('renders a synchronously throwing createBackend as InternalError', async () => {
+    const { deps, entries } = setup({
+      createBackend: () => {
+        throw new Error('bad config secret-host');
+      },
+    });
+    const handler = createToolHandler(
+      makeTool((_i, ctx) => ctx.backend()),
+      deps,
+    );
+    const err = await rendered(handler({}));
+    expect(err.message).toContain('Tasks: something went wrong inside this module');
+    expect(err.message).not.toContain('secret-host');
+    expect(JSON.stringify(entries)).toContain('secret-host');
+  });
+
+  it('maps a createBackend failure through the module mapper', async () => {
+    const { deps } = setup({
+      createBackend: () => Promise.reject(new Error('upstream gone')),
+      moduleMapError: (e) =>
+        e instanceof Error && e.message === 'upstream gone'
+          ? new BackendUnavailableError({ cause: e })
+          : undefined,
+    });
+    const handler = createToolHandler(
+      makeTool((_i, ctx) => ctx.backend()),
+      deps,
+    );
+    const err = await rendered(handler({}));
+    expect(err.message).not.toContain('something went wrong inside this module');
+  });
+
+  it('renders a token with an empty sub as InternalError and never runs the tool', async () => {
+    const execute = vi.fn(() => Promise.resolve('ran'));
+    const { deps, credentialsGet, entries } = setup({
+      getContext: () =>
+        ({
+          auth: { token: 't', clientId: 'c', scopes: [], claims: { sub: '' } },
+          http: {
+            headers: new Headers({ traceparent: TRACEPARENT }),
+            redactedHeaderNames: [],
+            method: 'POST',
+            url: '/mcp',
+          },
+        }) as unknown as McpContext,
+    });
+    const err = await rendered(createToolHandler(makeTool(execute), deps)({}));
+    expect(err.message).toContain('Tasks: something went wrong inside this module');
+    expect(err.message).not.toContain('subject');
+    expect(execute).not.toHaveBeenCalled();
+    expect(credentialsGet).not.toHaveBeenCalled();
+    expect(JSON.stringify(entries)).toContain('access token has no subject claim');
+  });
+
+  it('gives concurrent calls from different users their own credential and backend', async () => {
+    const subs = ['alice', 'bob'];
+    let current = 0;
+    const credentialsGet = vi.fn((sub: string) =>
+      Promise.resolve<BackendCredential | undefined>({ secret: `cred-${sub}` }),
+    );
+    const createBackend = vi.fn((credential: BackendCredential, user: { sub: string }) => ({
+      id: 0,
+      owner: user.sub,
+      secret: credential['secret'],
+    }));
+    const { deps } = setup({
+      credentials: { get: credentialsGet, put: vi.fn(), delete: vi.fn() },
+      createBackend: createBackend as unknown as BoundaryDeps<Backend>['createBackend'],
+      getContext: () => {
+        // One context per handler invocation, in call order (each handler reads it synchronously).
+        const sub = subs[current++] ?? 'unknown';
+        return {
+          auth: { token: 't', clientId: 'c', scopes: [], claims: { sub } },
+          http: {
+            headers: new Headers({ traceparent: TRACEPARENT }),
+            redactedHeaderNames: [],
+            method: 'POST',
+            url: '/mcp',
+          },
+        } as unknown as McpContext;
+      },
+    });
+    const handler = createToolHandler(
+      makeTool(async (_i, ctx) => {
+        await new Promise((resolve) => setTimeout(resolve, ctx.user.sub === 'alice' ? 10 : 0));
+        return { user: ctx.user.sub, backend: await ctx.backend() };
+      }),
+      deps,
+    );
+    const [a, b] = await Promise.all([handler({}), handler({})]);
+    expect(a).toMatchObject({ user: 'alice', backend: { owner: 'alice', secret: 'cred-alice' } });
+    expect(b).toMatchObject({ user: 'bob', backend: { owner: 'bob', secret: 'cred-bob' } });
+    expect(credentialsGet).toHaveBeenCalledTimes(2);
+    expect(credentialsGet).toHaveBeenCalledWith('alice');
+    expect(credentialsGet).toHaveBeenCalledWith('bob');
+    expect(createBackend).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -365,16 +479,33 @@ describe('createToolHandler: error resolution', () => {
     expect(errorChain(err.cause)).toContain(original);
   });
 
-  it('rethrows ProtocolError untouched', async () => {
-    const { deps } = setup();
-    const pe = new ProtocolError(ProtocolErrorCode.InvalidParams, 'x');
-    const err = await catchError(
+  it('renders a tool-thrown ProtocolError as InternalError; the message only reaches the logs', async () => {
+    const { deps, entries } = setup();
+    const pe = new ProtocolError(ProtocolErrorCode.InvalidParams, 'bad token=s3cr3t-value');
+    const err = await rendered(
       createToolHandler(
         makeTool(() => Promise.reject(pe)),
         deps,
       )({}),
     );
-    expect(err).toBe(pe);
+    expect(err.cause).toBeInstanceOf(InternalError);
+    expect(errorChain(err.cause)).toContain(pe);
+    expect(err.message).not.toContain('s3cr3t-value');
+    expect(JSON.stringify(entries)).toContain('s3cr3t-value');
+  });
+
+  it('lets a mapper handle a tool-thrown ProtocolError', async () => {
+    const { deps } = setup();
+    const pe = new ProtocolError(ProtocolErrorCode.InvalidParams, 'x');
+    const err = await rendered(
+      createToolHandler(
+        makeTool(() => Promise.reject(pe), {
+          mapError: (e) => (e === pe ? new NotFoundError({ cause: e }) : undefined),
+        }),
+        deps,
+      )({}),
+    );
+    expect(err.cause).toBeInstanceOf(NotFoundError);
   });
 
   it('missing auth renders InternalError', async () => {
@@ -453,5 +584,104 @@ describe('createToolHandler: timeout', () => {
     );
     await rendered(handler({}));
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('createToolHandler: default timeout, scope and shutdown', () => {
+  it('applies DEFAULT_TOOL_TIMEOUT_MS when the tool declares none', async () => {
+    vi.useFakeTimers();
+    const { deps } = setup();
+    const handler = createToolHandler(
+      makeTool(() => new Promise(() => undefined)),
+      deps,
+    );
+    const pending = rendered(handler({}));
+    await vi.advanceTimersByTimeAsync(DEFAULT_TOOL_TIMEOUT_MS - 1);
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await pending).message).toContain('timed out after 30 seconds');
+  });
+
+  it('renders a timeout as retryable maybe, with the abort reason as cause', async () => {
+    vi.useFakeTimers();
+    const { deps } = setup();
+    const handler = createToolHandler(
+      makeTool(() => new Promise(() => undefined), { timeout: 1000 }),
+      deps,
+    );
+    const pending = rendered(handler({}));
+    await vi.advanceTimersByTimeAsync(1000);
+    const err = await pending;
+    expect(err.message).toContain('Retrying may help.');
+    expect(err.message).not.toContain('Retryable.');
+    const resolved = err.cause as BackendUnavailableError;
+    expect(resolved).toBeInstanceOf(BackendUnavailableError);
+    expect(resolved.code).toBe('BACKEND_UNAVAILABLE');
+    expect(resolved.retryable).toBe('maybe');
+    expect((resolved.cause as Error).name).toBe('TimeoutError');
+  });
+
+  it('counts the credential lookup against the timeout', async () => {
+    vi.useFakeTimers();
+    const credentialsGet = vi.fn(() => new Promise<BackendCredential | undefined>(() => undefined));
+    const { deps } = setup({ credentials: { get: credentialsGet, put: vi.fn(), delete: vi.fn() } });
+    const execute = vi.fn();
+    const pending = rendered(createToolHandler(makeTool(execute, { timeout: 1000 }), deps)({}));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect((await pending).message).toContain('timed out after 1 seconds');
+    expect(execute).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('counts createBackend against the timeout', async () => {
+    vi.useFakeTimers();
+    const { deps } = setup({ createBackend: () => new Promise<Backend>(() => undefined) });
+    const pending = rendered(
+      createToolHandler(
+        makeTool(async (_i, ctx) => ctx.backend(), { timeout: 1000 }),
+        deps,
+      )({}),
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    expect((await pending).message).toContain('timed out');
+  });
+
+  it('does not leave an unhandled rejection when execute fails after the timeout', async () => {
+    vi.useFakeTimers();
+    const { deps, entries } = setup();
+    let fail: (e: Error) => void = () => undefined;
+    const handler = createToolHandler(
+      makeTool(
+        () =>
+          new Promise((_resolve, reject) => {
+            fail = reject as (e: Error) => void;
+          }),
+        { timeout: 1000 },
+      ),
+      deps,
+    );
+    const pending = rendered(handler({}));
+    await vi.advanceTimersByTimeAsync(1000);
+    await pending;
+    fail(new Error('late failure'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(entries.some((e) => e.msg === 'tool failed after it had timed out')).toBe(true);
+  });
+
+  it('aborts ctx.signal when the shutdown signal aborts', async () => {
+    const shutdown = new AbortController();
+    const { deps } = setup({ shutdownSignal: shutdown.signal });
+    let signal: AbortSignal | undefined;
+    const handler = createToolHandler(
+      makeTool((_i, ctx) => {
+        signal = ctx.signal;
+        return Promise.resolve('ok');
+      }),
+      deps,
+    );
+    await handler({});
+    expect(signal?.aborted).toBe(false);
+    shutdown.abort(new Error('shutting down'));
+    expect(signal?.aborted).toBe(true);
   });
 });

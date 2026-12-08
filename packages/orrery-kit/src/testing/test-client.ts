@@ -1,8 +1,3 @@
-import {
-  CLIENT_CAPABILITIES_META_KEY,
-  CLIENT_INFO_META_KEY,
-  PROTOCOL_VERSION_META_KEY,
-} from '@modelcontextprotocol/server';
 import { loadManifest } from '../manifest.js';
 import type { ModuleManifest } from '../manifest.js';
 import { buildModuleServer } from '../server.js';
@@ -16,8 +11,10 @@ import type {
 import { createCapturingLogger } from './capturing-logger.js';
 import { FakeCredentialStore } from './fake-credential-store.js';
 import { FakeLinkStateSigner } from './fake-link-signer.js';
+import { mcpHeaders, rpcBody, toOutcome } from './rpc.js';
+import type { RpcResponse, ToolOutcome } from './rpc.js';
 
-const PROTOCOL_VERSION = '2026-07-28';
+export type { ToolOutcome } from './rpc.js';
 
 export interface TestUser {
   sub: string;
@@ -35,10 +32,6 @@ export interface TestClientOptions {
   config?: Partial<ModuleRuntimeConfig>;
 }
 
-export type ToolOutcome =
-  | { kind: 'result'; isError: boolean; text: string; structuredContent: unknown; raw: unknown }
-  | { kind: 'protocol-error'; code: number; message: string; raw: unknown };
-
 export interface TestClient {
   callTool(name: string, args?: Record<string, unknown>): Promise<ToolOutcome>;
   /** Only the tools visible to the current user (scope-filtered, as a real client sees them). */
@@ -52,18 +45,13 @@ export interface TestClient {
   close(): Promise<void>;
 }
 
-interface RpcResponse {
-  result?: Record<string, unknown>;
-  error?: { code: number; message: string };
-}
-
 /**
  * In-memory client for a module manifest: builds the real module server (boundary wrapper,
  * middleware, scope filtering) and drives it through `server.fetch()` without opening a port.
  *
  * Authentication is bypassed by design: `fetch()` takes the identity from the supplied
  * `authInfo`, so no token is verified. For real-HTTP auth tests combine `createFakeVerifier`
- * with `createAsterismAuth` and `startOrrery`.
+ * with `createAsterismAuth` (or use `createHttpTestServer`).
  */
 export function createTestClient<B>(
   manifest: ModuleManifest<B>,
@@ -105,26 +93,8 @@ export function createTestClient<B>(
     const response = await moduleServer.server.fetch(
       new Request(`http://localhost${config.mcpPath}`, {
         method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          accept: 'application/json, text/event-stream',
-          'mcp-protocol-version': PROTOCOL_VERSION,
-          'mcp-method': method,
-          ...(typeof params['name'] === 'string' ? { 'mcp-name': params['name'] } : {}),
-        },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: requestId,
-          method,
-          params: {
-            ...params,
-            _meta: {
-              [PROTOCOL_VERSION_META_KEY]: PROTOCOL_VERSION,
-              [CLIENT_CAPABILITIES_META_KEY]: {},
-              [CLIENT_INFO_META_KEY]: { name: 'orrery-test-client', version: '0.0.0' },
-            },
-          },
-        }),
+        headers: mcpHeaders(method, params),
+        body: rpcBody(requestId, method, params),
       }),
       {
         authInfo: {
@@ -146,28 +116,7 @@ export function createTestClient<B>(
       logs,
       async callTool(name, args = {}) {
         const res = await rpc(user, 'tools/call', { name, arguments: args });
-        if (res.error !== undefined) {
-          return {
-            kind: 'protocol-error',
-            code: res.error.code,
-            message: res.error.message,
-            raw: res,
-          };
-        }
-        const result = res.result ?? {};
-        const content = Array.isArray(result['content'])
-          ? (result['content'] as { type?: unknown; text?: unknown }[])
-          : [];
-        return {
-          kind: 'result',
-          isError: result['isError'] === true,
-          text: content
-            .filter((c) => c.type === 'text' && typeof c.text === 'string')
-            .map((c) => c.text as string)
-            .join(''),
-          structuredContent: result['structuredContent'],
-          raw: res,
-        };
+        return toOutcome(res);
       },
       async listTools() {
         const res = await rpc(user, 'tools/list', {});
