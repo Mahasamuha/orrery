@@ -5,48 +5,23 @@
  * Drives a real FastMCP through its public stateless `fetch()` entrypoint using a modern
  * (2026-07-28) JSON-RPC `tools/call`, which runs the full middleware chain.
  */
-import {
-  CLIENT_CAPABILITIES_META_KEY,
-  CLIENT_INFO_META_KEY,
-  PROTOCOL_VERSION_META_KEY,
-  ProtocolError,
-  ProtocolErrorCode,
-} from '@modelcontextprotocol/server';
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server';
 import { FastMCP } from '@prefecthq/fastmcp-ts/server';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-
-const PROTOCOL_VERSION = '2026-07-28';
+import { mcpHeaders, rpcBody } from '../testing/rpc.js';
 
 async function callTool(
   mcp: FastMCP,
   name: string,
   args: Record<string, unknown>,
 ): Promise<unknown> {
+  const params = { name, arguments: args };
   const response = await mcp.fetch(
     new Request('http://localhost/mcp', {
       method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-        'mcp-protocol-version': PROTOCOL_VERSION,
-        'mcp-method': 'tools/call',
-        'mcp-name': name,
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'tools/call',
-        params: {
-          name,
-          arguments: args,
-          _meta: {
-            [PROTOCOL_VERSION_META_KEY]: PROTOCOL_VERSION,
-            [CLIENT_CAPABILITIES_META_KEY]: {},
-            [CLIENT_INFO_META_KEY]: { name: 'identity-test', version: '0.0.0' },
-          },
-        },
-      }),
+      headers: mcpHeaders('tools/call', params),
+      body: rpcBody(1, 'tools/call', params),
     }),
   );
   return await response.json();

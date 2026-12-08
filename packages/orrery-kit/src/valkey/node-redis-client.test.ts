@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
 import type { OrreryLogger } from '../types.js';
+import type { KvClient } from './kv.js';
 import {
   INITIAL_CONNECT_RETRIES,
   connectKv,
@@ -205,13 +206,18 @@ describe('connectKv', () => {
       await expect(kv.get('k')).rejects.toBe(boom);
     });
 
-    it('rejects a command that never settles after the default timeout', async () => {
+    it.each([
+      ['get', (kv: KvClient) => kv.get('k')],
+      ['set', (kv: KvClient) => kv.set('k', 'v')],
+      ['del', (kv: KvClient) => kv.del('k')],
+      ['ping', (kv: KvClient) => kv.ping()],
+    ] as const)('rejects %s that never settles after the default timeout', async (name, run) => {
       vi.useFakeTimers();
       try {
         const { client, createClient } = setup();
-        client.get.mockReturnValue(new Promise(() => undefined));
+        client[name].mockReturnValue(new Promise(() => undefined));
         const kv = await connectKv(opts, { createClient });
-        const result = expect(kv.get('k')).rejects.toThrow('Valkey command timed out');
+        const result = expect(run(kv)).rejects.toThrow('Valkey command timed out');
         await vi.advanceTimersByTimeAsync(1999);
         expect(vi.getTimerCount()).toBe(1);
         await vi.advanceTimersByTimeAsync(1);

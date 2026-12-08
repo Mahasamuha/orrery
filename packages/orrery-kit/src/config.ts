@@ -39,6 +39,33 @@ function parseNonNegativeInt(env: Env, key: string, fallback: number, problems: 
   return Number(raw);
 }
 
+/** The largest delay setTimeout honours; larger values are clamped to 1 ms. */
+export const MAX_TIMER_MS = 2_147_483_647;
+
+/** Problems with a drain/timeout pair: 0 <= drain < timeout <= MAX_TIMER_MS. */
+export function validateShutdownTimings(
+  drainMs: number,
+  timeoutMs: number,
+  drainName: string,
+  timeoutName: string,
+): string[] {
+  const problems: string[] = [];
+  if (!Number.isFinite(drainMs) || drainMs < 0) {
+    problems.push(`${drainName} must be a non-negative number (got ${String(drainMs)})`);
+  }
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_TIMER_MS) {
+    problems.push(
+      `${timeoutName} must be greater than 0 and at most ${String(MAX_TIMER_MS)} (got ${String(timeoutMs)})`,
+    );
+  }
+  if (problems.length === 0 && drainMs >= timeoutMs) {
+    problems.push(
+      `${drainName} (${String(drainMs)}) must be less than ${timeoutName} (${String(timeoutMs)})`,
+    );
+  }
+  return problems;
+}
+
 function parseHttpUrl(value: string): URL | undefined {
   try {
     const url = new URL(value);
@@ -228,6 +255,15 @@ export function parseRuntimeConfig(env: Env, available: readonly string[]): Orre
     'ORRERY_SHUTDOWN_TIMEOUT_MS',
     DEFAULT_SHUTDOWN_TIMEOUT_MS,
     problems,
+  );
+
+  problems.push(
+    ...validateShutdownTimings(
+      shutdownDrainMs,
+      shutdownTimeoutMs,
+      'ORRERY_SHUTDOWN_DRAIN_MS',
+      'ORRERY_SHUTDOWN_TIMEOUT_MS',
+    ),
   );
 
   const levelRaw = env['ORRERY_LOG_LEVEL']?.trim();

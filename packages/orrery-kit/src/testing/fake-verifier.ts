@@ -24,6 +24,11 @@ export interface FakeVerifierOptions {
 /**
  * In-memory stand-in for asterism-verify's Verifier. Pass it to
  * `createAsterismAuth({ ..., verifier })` for real-HTTP auth tests.
+ *
+ * It approximates the real verifier's outcomes, not its checks. Differences:
+ * - An empty `sub` is accepted on purpose, so tests can exercise the boundary's handling of it.
+ * - No `typ`, `nbf` or `iat` checks, no array-valued `aud` handling, no `client_id` check.
+ * - Check order is signature (known token), issuer, expiry, audience; the real verifier may differ.
  */
 export interface FakeVerifier extends Verifier {
   /** Returns an opaque token that this verifier will accept until it expires or is revoked. */
@@ -42,10 +47,6 @@ interface Issued {
   readonly issuer: string | undefined;
 }
 
-/**
- * Like the real verifier, checks run in the order signature (known token), issuer, expiry,
- * audience. Unlike it, an empty `sub` is accepted so tests can exercise the boundary's handling.
- */
 export function createFakeVerifier(expected: FakeVerifierOptions = {}): FakeVerifier {
   const issued = new Map<string, Issued>();
   const verifyCalls: string[] = [];

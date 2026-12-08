@@ -89,7 +89,10 @@ export interface ToolContext<B> {
   readonly trace: TraceInfo;
   /** 8-hex reference shown to the model and user; first 8 chars of trace.traceId. */
   readonly correlationId: string;
-  /** Aborts when the tool's timeout elapses. */
+  /**
+   * Aborts when the tool's timeout elapses, or when shutdown reaches the point of closing the
+   * servers (after deregistration and the drain), whichever comes first.
+   */
   readonly signal: AbortSignal;
 }
 

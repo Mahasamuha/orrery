@@ -110,7 +110,7 @@ export function buildModuleServer<B>(
       ...(tool.title !== undefined ? { title: tool.title } : {}),
       ...(tool.annotations !== undefined ? { annotations: { ...tool.annotations } } : {}),
       ...(tool.output !== undefined ? { output: tool.output } : {}),
-      ...(tool.requiredScopes.length > 0 ? { auth: requireScopes(...tool.requiredScopes) } : {}),
+      auth: requireScopes(...tool.requiredScopes),
     };
     server.tool(toolConfig, createToolHandler(boundaryTool, boundaryDeps));
   }

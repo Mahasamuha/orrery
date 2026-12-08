@@ -621,6 +621,34 @@ describe('createToolHandler: default timeout, scope and shutdown', () => {
     expect((resolved.cause as Error).name).toBe('TimeoutError');
   });
 
+  it('renders a timeout before execute started as retryable yes', async () => {
+    vi.useFakeTimers();
+    const credentialsGet = vi.fn(() => new Promise<BackendCredential | undefined>(() => undefined));
+    const { deps } = setup({ credentials: { get: credentialsGet, put: vi.fn(), delete: vi.fn() } });
+    const pending = rendered(createToolHandler(makeTool(vi.fn(), { timeout: 1000 }), deps)({}));
+    await vi.advanceTimersByTimeAsync(1000);
+    const err = await pending;
+    const resolved = err.cause as BackendUnavailableError;
+    expect(resolved.retryable).toBe('yes');
+    expect(resolved.action).not.toContain('may still have completed');
+    expect(err.message).toContain('Retryable.');
+  });
+
+  it('renders a timeout after execute started as retryable maybe', async () => {
+    vi.useFakeTimers();
+    const { deps } = setup();
+    const pending = rendered(
+      createToolHandler(
+        makeTool(() => new Promise(() => undefined), { timeout: 1000 }),
+        deps,
+      )({}),
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    const resolved = (await pending).cause as BackendUnavailableError;
+    expect(resolved.retryable).toBe('maybe');
+    expect(resolved.action).toContain('may still have completed');
+  });
+
   it('counts the credential lookup against the timeout', async () => {
     vi.useFakeTimers();
     const credentialsGet = vi.fn(() => new Promise<BackendCredential | undefined>(() => undefined));
@@ -666,6 +694,79 @@ describe('createToolHandler: default timeout, scope and shutdown', () => {
     fail(new Error('late failure'));
     await vi.advanceTimersByTimeAsync(0);
     expect(entries.some((e) => e.msg === 'tool failed after it had timed out')).toBe(true);
+  });
+
+  it('still propagates a timeout abort when a shutdown signal is present', async () => {
+    vi.useFakeTimers();
+    const shutdown = new AbortController();
+    const { deps } = setup({ shutdownSignal: shutdown.signal });
+    let signal: AbortSignal | undefined;
+    const handler = createToolHandler(
+      makeTool(
+        (_i, ctx) => {
+          signal = ctx.signal;
+          return new Promise(() => undefined);
+        },
+        { timeout: 30_000 },
+      ),
+      deps,
+    );
+    const pending = rendered(handler({}));
+    await vi.advanceTimersByTimeAsync(30_000);
+    const err = await pending;
+    expect(err.message).toContain('timed out after 30 seconds');
+    expect(signal?.aborted).toBe(true);
+    expect(shutdown.signal.aborted).toBe(false);
+    expect(((err.cause as BackendUnavailableError).cause as Error).name).toBe('TimeoutError');
+  });
+
+  it('renders a call cancelled by shutdown as retryable maybe BackendUnavailable', async () => {
+    const shutdown = new AbortController();
+    const { deps } = setup({ shutdownSignal: shutdown.signal });
+    let started: () => void = () => undefined;
+    const executing = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const handler = createToolHandler(
+      makeTool(
+        (_i, ctx) =>
+          new Promise((_resolve, reject) => {
+            ctx.signal.addEventListener('abort', () => {
+              reject(new Error('aborted by shutdown'));
+            });
+            started();
+          }),
+      ),
+      deps,
+    );
+    const pending = rendered(handler({}));
+    await executing;
+    shutdown.abort(new Error('shutting down'));
+    const err = await pending;
+    const resolved = err.cause as BackendUnavailableError;
+    expect(resolved).toBeInstanceOf(BackendUnavailableError);
+    expect(resolved.retryable).toBe('maybe');
+    expect(err.message).toContain('restarting');
+    expect(err.message).not.toContain('went wrong inside');
+    expect((resolved.cause as Error).message).toBe('aborted by shutdown');
+  });
+
+  it('handles an already-aborted shutdown signal at call start', async () => {
+    const shutdown = new AbortController();
+    shutdown.abort(new Error('shutting down'));
+    const { deps } = setup({ shutdownSignal: shutdown.signal });
+    let seen: boolean | undefined;
+    const handler = createToolHandler(
+      makeTool((_i, ctx) => {
+        seen = ctx.signal.aborted;
+        ctx.signal.throwIfAborted();
+        return Promise.resolve('ok');
+      }),
+      deps,
+    );
+    const err = await rendered(handler({}));
+    expect(seen).toBe(true);
+    expect((err.cause as BackendUnavailableError).retryable).toBe('maybe');
   });
 
   it('aborts ctx.signal when the shutdown signal aborts', async () => {

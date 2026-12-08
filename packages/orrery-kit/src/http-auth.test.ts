@@ -1,13 +1,12 @@
 import { TokenValidationError, createVerifier } from '@mahasamuha/asterism-verify';
 import type { TokenValidationReason, Verifier } from '@mahasamuha/asterism-verify';
-import { request } from 'node:http';
-import { createServer } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { defineModule, loadManifest } from './manifest.js';
 import { OrreryModule } from './module.js';
 import { buildModuleServer } from './server.js';
 import type { HttpResponse, HttpTestServer } from './testing/index.js';
+import { freePort, rawRequest } from './testing/http-test-server.js';
 import {
   FakeCredentialStore,
   FakeLinkStateSigner,
@@ -70,46 +69,16 @@ const manifest = defineModule({ module: FakeModule, tools: [WhoTool, WriteTool] 
 const PUBLIC_HOST = 'orrery.test';
 const PUBLIC_ORIGIN = 'https://orrery.test';
 
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
-  const address = probe.address();
-  await new Promise<void>((resolve) =>
-    probe.close(() => {
-      resolve();
-    }),
-  );
-  if (address === null || typeof address === 'string') throw new Error('no port');
-  return address.port;
-}
-
 function rawPost(port: number): Promise<HttpResponse> {
-  return new Promise((resolve, reject) => {
-    const req = request(
-      {
-        host: '127.0.0.1',
-        port,
-        path: '/mcp',
-        method: 'POST',
-        headers: {
-          host: PUBLIC_HOST,
-          authorization: 'Bearer some-token',
-          'content-type': 'application/json',
-          accept: 'application/json, text/event-stream',
-        },
-      },
-      (res) => {
-        let body = '';
-        res.on('data', (chunk: Buffer) => {
-          body += chunk.toString();
-        });
-        res.on('end', () => {
-          resolve({ status: res.statusCode ?? 0, headers: res.headers, body });
-        });
-      },
-    );
-    req.on('error', reject);
-    req.end('{"jsonrpc":"2.0","id":1,"method":"ping"}');
+  return rawRequest(port, PUBLIC_HOST, {
+    method: 'POST',
+    path: '/mcp',
+    headers: {
+      authorization: 'Bearer some-token',
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+    },
+    body: '{"jsonrpc":"2.0","id":1,"method":"ping"}',
   });
 }
 
@@ -225,6 +194,15 @@ describe('HTTP auth with the fake verifier', () => {
     expect(res.body).not.toContain('audience');
   });
 
+  it('answers 401 for a token minted by another issuer', async () => {
+    const s = await start();
+    const token = s.issue({ sub: 'u1', scopes: ['fake.read'], issuer: 'https://evil.example' });
+    const res = await s.callTool('who', {}, { token });
+    expect(res.status).toBe(401);
+    expect(wwwAuthenticate(res.headers)).toContain('invalid_token');
+    expect(executed).not.toHaveBeenCalled();
+  });
+
   it('answers 503 when the JWKS is unavailable, then recovers', async () => {
     const s = await start();
     const token = s.issue({ sub: 'u1', scopes: ['fake.read'] });
@@ -295,6 +273,16 @@ describe('Host and Origin guards over HTTP', () => {
 });
 
 describe('routes', () => {
+  it('serves RFC 9728 protected-resource metadata', async () => {
+    const s = await start();
+    const res = await s.request({ path: '/.well-known/oauth-protected-resource/mcp' });
+    expect(res.status).toBe(200);
+    const meta = JSON.parse(res.body) as Record<string, unknown>;
+    expect(meta['resource']).toBe(`${PUBLIC_ORIGIN}/mcp`);
+    expect(meta['authorization_servers']).toEqual(['https://asterism.test']);
+    expect(meta['scopes_supported']).toEqual(['fake.read', 'fake.write']);
+  });
+
   it('GET /health answers 200 for the public Host', async () => {
     const s = await start();
     expect((await s.request({ path: '/health' })).status).toBe(200);

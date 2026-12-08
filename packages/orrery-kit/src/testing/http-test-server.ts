@@ -22,11 +22,10 @@ export interface HttpTestServerOptions {
   credentials?: CredentialStore;
   linkSigner?: LinkStateSigner;
   logger?: OrreryLogger;
-  /** Public base URL the module believes it is served at. Default `https://orrery.test`. */
-  publicUrl?: string;
   /** Asterism issuer the module trusts. Default `https://asterism.test`. */
   issuer?: string;
-  /** Overrides on the runtime config (audience, mcpPath, ...). `port` and `host` are ignored. */
+  /** Overrides on the runtime config (publicUrl, audience, mcpPath, ...). Default publicUrl `https://orrery.test`.
+   *  `port` and `host` are ignored. */
   config?: Partial<Omit<ModuleRuntimeConfig, 'port' | 'host'>>;
 }
 
@@ -58,11 +57,6 @@ export interface HttpToolResponse extends HttpResponse {
 export interface HttpTestServer {
   /** `http://127.0.0.1:<port>`; the Host header defaults to the public hostname, not this. */
   readonly url: string;
-  readonly port: number;
-  readonly publicUrl: string;
-  /** The module's expected token audience and issuer, already enforced by `verifier`. */
-  readonly audience: string;
-  readonly issuer: string;
   readonly verifier: FakeVerifier;
   readonly credentials: CredentialStore;
   readonly linkSigner: LinkStateSigner;
@@ -79,7 +73,8 @@ export interface HttpTestServer {
   close(): Promise<void>;
 }
 
-async function freePort(): Promise<number> {
+/** Internal test helper (not on the ./testing barrel): a free 127.0.0.1 port. */
+export async function freePort(): Promise<number> {
   const probe = createServer();
   await new Promise<void>((resolve, reject) => {
     probe.once('error', reject);
@@ -96,7 +91,12 @@ async function freePort(): Promise<number> {
   return address.port;
 }
 
-function send(port: number, publicHost: string, opts: HttpRequestOptions): Promise<HttpResponse> {
+/** Internal test helper: raw node:http request so Host and Origin can be set. */
+export function rawRequest(
+  port: number,
+  publicHost: string,
+  opts: HttpRequestOptions,
+): Promise<HttpResponse> {
   return new Promise((resolve, reject) => {
     const req = request(
       {
@@ -151,8 +151,7 @@ export async function createHttpTestServer<B>(
   const issuer = opts.issuer ?? 'https://asterism.test';
   const port = await freePort();
 
-  const publicUrl = new URL(opts.publicUrl ?? opts.config?.publicUrl ?? 'https://orrery.test')
-    .origin;
+  const publicUrl = new URL(opts.config?.publicUrl ?? 'https://orrery.test').origin;
   const mcpPath = opts.config?.mcpPath ?? '/mcp';
   const config: ModuleRuntimeConfig = {
     name: loaded.module.name,
@@ -194,20 +193,16 @@ export async function createHttpTestServer<B>(
 
   return {
     url: `http://127.0.0.1:${String(port)}`,
-    port,
-    publicUrl,
-    audience: config.audience,
-    issuer,
     verifier,
     credentials,
     linkSigner,
     logs,
     issue: (issueOpts) => verifier.issue(issueOpts),
-    request: (reqOpts = {}) => send(port, publicHost, reqOpts),
+    request: (reqOpts = {}) => rawRequest(port, publicHost, reqOpts),
     async callTool(name, args = {}, callOpts = {}) {
       requestId += 1;
       const params = { name, arguments: args };
-      const res = await send(port, publicHost, {
+      const res = await rawRequest(port, publicHost, {
         method: 'POST',
         path: mcpPath,
         headers: {

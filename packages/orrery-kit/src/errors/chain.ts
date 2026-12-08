@@ -50,8 +50,11 @@ export function errorChain(err: unknown): unknown[] {
 const REDACTED = '[REDACTED]';
 const SECRET_PARAMS = 'token|access_token|api_key|apikey|key|password|secret|sig|signature';
 const SCRUBBERS: readonly [RegExp, string][] = [
-  [/\bBearer\s+[A-Za-z0-9\-._~+/]+=*/gi, `Bearer ${REDACTED}`],
-  [/\bBasic\s+[A-Za-z0-9+/]+=*/gi, `Basic ${REDACTED}`],
+  // Scheme match is case-sensitive and length-gated so prose ("basic validation failed") survives.
+  [/\b([Bb]earer\s+)[A-Za-z0-9\-._~+/]{16,}=*/g, `$1${REDACTED}`],
+  [/\b(Basic\s+)[A-Za-z0-9+/]{8,}=*/g, `$1${REDACTED}`],
+  // Bare JWTs (header.payload.signature) outside an Authorization header.
+  [/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, REDACTED],
   [new RegExp(`([?&](?:${SECRET_PARAMS})=)[^&#\\s"']*`, 'gi'), `$1${REDACTED}`],
   [/(\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@?#]*:)[^\s/@?#]*@/gi, `$1${REDACTED}@`],
 ];

@@ -6,7 +6,7 @@
 import { randomBytes } from 'node:crypto';
 import { hostname } from 'node:os';
 import type { FastMCP, RemoteAuthProvider, TokenVerifier } from '@prefecthq/fastmcp-ts/server';
-import { parseRuntimeConfig } from './config.js';
+import { ConfigError, parseRuntimeConfig, validateShutdownTimings } from './config.js';
 import { logErrorChain } from './errors/index.js';
 import { createLogger } from './logging.js';
 import { WORKER_ID_RE } from './names.js';
@@ -54,15 +54,28 @@ export interface StartOptions {
    */
   readonly onFatal?: (err: Error) => void;
   /**
-   * Installed at the start of startup. A signal during startup aborts it (rollback, then
-   * startOrrery rejects and process.exitCode is set); after startup it calls stop().
-   * Default: true.
+   * Installed after config and manifest validation, before the first Valkey connection is
+   * opened. A signal during startup aborts it (rollback, then startOrrery rejects and
+   * process.exitCode is set); a second signal during startup exits immediately (143 for
+   * SIGTERM, 130 for SIGINT). After startup a signal calls stop() and, if the stop deadline
+   * passes, exits the process. Default: true.
    */
   readonly installSignalHandlers?: boolean;
-  /** Wait after deregistering so the router stops sending traffic. Default: ORRERY_SHUTDOWN_DRAIN_MS (3000). */
+  /**
+   * Wait after deregistering so the router stops sending traffic. Default:
+   * ORRERY_SHUTDOWN_DRAIN_MS (3000). Must satisfy 0 <= drainMs < stopTimeoutMs.
+   */
   readonly drainMs?: number;
-  /** Hard deadline for stop(). Default: ORRERY_SHUTDOWN_TIMEOUT_MS (30000). */
+  /**
+   * Hard deadline for stop(). Default: ORRERY_SHUTDOWN_TIMEOUT_MS (30000). Must be > 0 and
+   * at most 2_147_483_647 (the largest setTimeout delay).
+   */
   readonly stopTimeoutMs?: number;
+  /**
+   * Terminates the process when a signal- or fatal-initiated stop exceeds its deadline, and on
+   * a second signal during startup. Tests inject a fake. Default: process.exit.
+   */
+  readonly exit?: (code: number) => void;
 }
 
 export interface RunningModule {
@@ -74,6 +87,11 @@ export interface RunningModule {
 
 export interface RunningOrrery {
   readonly modules: readonly RunningModule[];
+  /**
+   * Idempotent graceful shutdown. If the stop deadline passes, this logs and resolves anyway
+   * while servers or Valkey sockets may still be open, so the caller should then exit the
+   * process. (Stops started by a signal or by fatal Valkey loss exit on their own.)
+   */
   stop(): Promise<void>;
 }
 
@@ -134,8 +152,9 @@ function sleep(ms: number): Promise<void> {
 /**
  * Shutdown order, for all modules together:
  *   1. deregister every module (the router stops picking this worker after its ~2 s provider throttle),
- *   2. wait `drainMs` so in-flight routing decisions land,
- *   3. close every server,
+ *   2. wait `drainMs` so in-flight routing decisions land (in-flight calls keep running),
+ *   3. `beforeServerClose()` (aborts the shutdown signal so in-flight calls wind down), then
+ *      close every server,
  *   4. close every module's Valkey ports (always after that module's server is closed).
  * Each step logs and continues on failure.
  */
@@ -143,6 +162,7 @@ async function stopModules(
   active: readonly ActiveModule[],
   log: OrreryLogger,
   drainMs: number,
+  beforeServerClose: () => void,
 ): Promise<void> {
   for (const { running, state } of active) {
     try {
@@ -152,6 +172,7 @@ async function stopModules(
     }
   }
   if (active.length > 0 && drainMs > 0) await sleep(drainMs);
+  beforeServerClose();
   await Promise.all(
     active.map(async ({ running }) => {
       try {
@@ -174,6 +195,14 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
   const log = opts.logger ?? createLogger({ level: config.logLevel, name: 'orrery' });
   const drainMs = opts.drainMs ?? config.shutdownDrainMs;
   const stopTimeoutMs = opts.stopTimeoutMs ?? config.shutdownTimeoutMs;
+  const timingProblems = validateShutdownTimings(
+    drainMs,
+    stopTimeoutMs,
+    'drainMs',
+    'stopTimeoutMs',
+  );
+  if (timingProblems.length > 0) throw new ConfigError(timingProblems);
+  const exit = opts.exit ?? ((code: number): void => process.exit(code));
 
   // fastmcp's run() reads process.env.MCP_TRANSPORT (not opts.env) and lets it override the
   // `transport: 'http'` we pass, so any other value would silently serve stdio or throw late.
@@ -222,7 +251,8 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
 
   // Fatal Valkey loss: fire once. During startup it aborts startup (which rolls back and
   // rejects); afterwards it goes via the override or the default stop-and-exit.
-  const stopRef: { stop?: () => Promise<void> } = {};
+  // stopAndExit is the signal/fatal path: stop(), then exit if the deadline passes.
+  const stopRef: { stopAndExit?: () => Promise<void> } = {};
   const startupAbort = new AbortController();
   const shutdownController = new AbortController();
   let startupDone = false;
@@ -245,7 +275,7 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
     }
     logErrorChain(log, err, { module: moduleName }, 'Valkey connection lost permanently; stopping');
     process.exitCode = 1;
-    stopRef.stop?.().catch((stopErr: unknown) => {
+    stopRef.stopAndExit?.().catch((stopErr: unknown) => {
       logErrorChain(log, stopErr, { module: moduleName }, 'stop after fatal Valkey loss failed');
     });
   };
@@ -254,8 +284,9 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
     if (startupAbort.signal.aborted) throw startupAbort.signal.reason as Error;
   };
 
-  // Installed before anything async so a SIGTERM during startup rolls back instead of killing us.
+  // Installed before any Valkey connection so a SIGTERM during startup rolls back instead of killing us.
   const signals = ['SIGTERM', 'SIGINT'] as const;
+  let startupSignalSeen = false;
   const handlers = new Map<(typeof signals)[number], () => void>();
   const removeSignalHandlers = (): void => {
     for (const [signal, handler] of handlers) process.off(signal, handler);
@@ -266,16 +297,25 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
       const handler = (): void => {
         log.info({ signal }, 'shutdown signal received');
         if (!startupDone) {
-          process.exitCode = signal === 'SIGINT' ? 130 : 143;
+          const code = signal === 'SIGINT' ? 130 : 143;
+          process.exitCode = code;
+          // A second signal means the operator will not wait for the abort to be noticed
+          // (it is only checked between steps; Valkey retries can take ~11 s).
+          if (startupSignalSeen) {
+            log.warn({ signal }, 'second shutdown signal during startup; exiting immediately');
+            exit(code);
+            return;
+          }
+          startupSignalSeen = true;
           startupAbort.abort(new Error(`startup aborted by ${signal}`));
           return;
         }
-        stopRef.stop?.().catch((err: unknown) => {
+        stopRef.stopAndExit?.().catch((err: unknown) => {
           logErrorChain(log, err, { signal }, 'shutdown failed');
         });
       };
       handlers.set(signal, handler);
-      process.once(signal, handler);
+      process.on(signal, handler);
     }
   }
 
@@ -332,6 +372,7 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
 
   const active: ActiveModule[] = [];
   let failing: ModuleServer | undefined;
+  let registeredCount = 0;
   try {
     for (const ms of built) {
       throwIfStartupAborted();
@@ -357,6 +398,7 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
         state,
       });
       await state.registry.register(registration);
+      registeredCount += 1;
       failing = undefined;
       log.info({ module: ms.name, url: registration.url, port, audience }, 'module started');
     }
@@ -372,7 +414,8 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
         logErrorChain(log, closeErr, { module: failing.name }, 'server close failed');
       }
     }
-    await stopModules(active, log, drainMs);
+    // The drain only matters if the router could have learned about us.
+    await stopModules(active, log, registeredCount > 0 ? drainMs : 0, () => undefined);
     // Modules whose server never started (or failed) still hold open ports.
     await closeUnclaimed(new Set(active.map((a) => a.running.name)));
     throw err;
@@ -381,11 +424,9 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
   const running = active.map((a) => a.running);
   let stopping: Promise<void> | undefined;
 
-  const stop = (): Promise<void> => {
+  const stopWith = (exitOnDeadline: boolean): Promise<void> => {
     stopping ??= (async () => {
       removeSignalHandlers();
-      // In-flight tool calls see ctx.signal abort and can wind down during the drain.
-      shutdownController.abort();
       let timer: NodeJS.Timeout | undefined;
       const deadline = new Promise<'timeout'>((resolve) => {
         timer = setTimeout(() => {
@@ -393,15 +434,21 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
         }, stopTimeoutMs);
       });
       try {
+        // In-flight calls keep running through deregister + drain; the signal aborts only
+        // when the servers are about to close.
         const outcome = await Promise.race([
-          stopModules(active, log, drainMs).then(() => 'done' as const),
+          stopModules(active, log, drainMs, () => {
+            shutdownController.abort();
+          }).then(() => 'done' as const),
           deadline,
         ]);
         if (outcome === 'timeout') {
+          shutdownController.abort();
           log.error(
             { timeoutMs: stopTimeoutMs },
             'shutdown deadline exceeded; abandoning remaining cleanup',
           );
+          if (exitOnDeadline) exit(typeof process.exitCode === 'number' ? process.exitCode : 1);
           return;
         }
       } finally {
@@ -411,8 +458,9 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
     })();
     return stopping;
   };
+  const stop = (): Promise<void> => stopWith(false);
 
-  stopRef.stop = stop;
+  stopRef.stopAndExit = () => stopWith(true);
   startupDone = true;
 
   return { modules: running, stop };

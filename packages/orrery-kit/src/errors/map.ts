@@ -7,7 +7,7 @@ import {
   NotFoundError,
   RateLimitedError,
 } from './classes.js';
-import type { OrreryError } from './orrery-error.js';
+import { OrreryError } from './orrery-error.js';
 
 const NETWORK_CODES = new Set([
   'ECONNREFUSED',
@@ -32,6 +32,7 @@ function isNetworkFailure(err: unknown): boolean {
 
 /** The SDK's fallback mapping. Every mapped error keeps the input as `cause`. */
 export function sdkMapError(err: unknown): OrreryError | undefined {
+  if (err instanceof OrreryError) return err;
   if (err instanceof BackendHttpError) {
     const { status } = err;
     if (status === 401) return new CredentialRejectedError({ cause: err });
@@ -44,7 +45,7 @@ export function sdkMapError(err: unknown): OrreryError | undefined {
         cause: err,
       });
     }
-    if (status === 400 || status === 422) return new InvalidRequestError({ cause: err });
+    // 400/422 are deliberately unmapped: often the module's own bad request, not the model's.
     if (status === 408) return new BackendUnavailableError({ cause: err });
     if (status === 404) return new NotFoundError({ cause: err });
     if (status === 409 || status === 412) return new ConflictError({ cause: err });

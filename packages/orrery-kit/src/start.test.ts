@@ -1,11 +1,6 @@
 import { createServer } from 'node:net';
 import { TokenValidationError } from '@mahasamuha/asterism-verify';
 import type { Principal, Verifier } from '@mahasamuha/asterism-verify';
-import {
-  CLIENT_CAPABILITIES_META_KEY,
-  CLIENT_INFO_META_KEY,
-  PROTOCOL_VERSION_META_KEY,
-} from '@modelcontextprotocol/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { createAsterismAuth } from './auth/asterism.js';
@@ -13,6 +8,8 @@ import { ConfigError } from './config.js';
 import { defineModule } from './manifest.js';
 import type { ModuleManifest } from './manifest.js';
 import { OrreryModule } from './module.js';
+import { freePort } from './testing/http-test-server.js';
+import { mcpHeaders, rpcBody } from './testing/rpc.js';
 import { startOrrery } from './start.js';
 import type { RunningOrrery, StartOptions } from './start.js';
 import { OrreryTool } from './tool.js';
@@ -26,21 +23,7 @@ import type {
   WorkerRegistry,
 } from './types.js';
 
-const PROTOCOL_VERSION = '2026-07-28';
 const ASTERISM_ERROR_TEXT = 'asterism-internal: signature mismatch for kid abc';
-
-async function freePort(): Promise<number> {
-  const srv = createServer();
-  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
-  const address = srv.address();
-  await new Promise<void>((resolve) =>
-    srv.close(() => {
-      resolve();
-    }),
-  );
-  if (address === null || typeof address === 'string') throw new Error('no port');
-  return address.port;
-}
 
 function makeManifest(
   name: string,
@@ -197,32 +180,22 @@ function baseOptions(
   };
 }
 
-async function callPing(port: number, name: string, token: string | undefined): Promise<Response> {
-  const tool = `${name}_ping`;
+async function callPing(
+  port: number,
+  name: string,
+  token: string | undefined,
+  opts: { signal?: AbortSignal; closeConnection?: boolean } = {},
+): Promise<Response> {
+  const params = { name: `${name}_ping`, arguments: {} };
   return await fetch(`${baseUrl(port)}/mcp`, {
     method: 'POST',
     headers: {
-      'content-type': 'application/json',
-      accept: 'application/json, text/event-stream',
-      'mcp-protocol-version': PROTOCOL_VERSION,
-      'mcp-method': 'tools/call',
-      'mcp-name': tool,
+      ...mcpHeaders('tools/call', params),
+      ...(opts.closeConnection === true ? { connection: 'close' } : {}),
       ...(token !== undefined ? { authorization: `Bearer ${token}` } : {}),
     },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'tools/call',
-      params: {
-        name: tool,
-        arguments: {},
-        _meta: {
-          [PROTOCOL_VERSION_META_KEY]: PROTOCOL_VERSION,
-          [CLIENT_CAPABILITIES_META_KEY]: {},
-          [CLIENT_INFO_META_KEY]: { name: 'start-test', version: '0.0.0' },
-        },
-      },
-    }),
+    body: rpcBody(1, 'tools/call', params),
+    ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
   });
 }
 
@@ -472,6 +445,13 @@ describe('startOrrery Valkey ports', () => {
       valkeyEnv(env, ['alpha', 'beta']),
     );
     const orrery = await start({ ...withoutRegistry(opts), openPorts });
+    for (const m of orrery.modules) {
+      const original = m.server.close.bind(m.server);
+      vi.spyOn(m.server, 'close').mockImplementation(async () => {
+        events.push(`close:${m.name}`);
+        await original();
+      });
+    }
 
     expect(openPorts).toHaveBeenCalledTimes(2);
     expect(openPorts.mock.calls[0]?.[0]).toBe('redis://valkey:6379');
@@ -490,6 +470,8 @@ describe('startOrrery Valkey ports', () => {
     expect(events).toEqual([
       'deregister:alpha',
       'deregister:beta',
+      'close:alpha',
+      'close:beta',
       'ports.close:alpha',
       'ports.close:beta',
     ]);
@@ -698,6 +680,28 @@ describe('startOrrery Valkey ports', () => {
         process.exitCode = previous;
       }
     });
+
+    it('by default exits via the injected exit when the fatal-triggered stop passes its deadline', async () => {
+      const { env } = await setup(['alpha']);
+      const alpha = fakePorts([], 'alpha');
+      alpha.registry.deregister = () => new Promise(() => undefined);
+      const made = new Map([['alpha', alpha]]);
+      const openPorts = fakeOpen(made);
+      const exit = vi.fn();
+      const opts = baseOptions([makeManifest('alpha')], valkeyEnv(env, ['alpha']));
+      const previous = process.exitCode;
+      const orrery = await start({ ...withoutRegistry(opts), openPorts, exit, stopTimeoutMs: 100 });
+      try {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        fatalOf(openPorts)(new Error('NOPERM'));
+        await vi.advanceTimersByTimeAsync(100);
+        expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+      } finally {
+        process.exitCode = previous;
+        vi.useRealTimers();
+        await Promise.all(orrery.modules.map((m) => m.server.close()));
+      }
+    });
   });
 
   it('uses stubs and warns exactly once when ORRERY_VALKEY_URL is unset', async () => {
@@ -756,10 +760,11 @@ describe('startOrrery shutdown behaviour', () => {
     expect(events).toEqual(['deregister:alpha', 'deregister:beta', 'close:alpha', 'close:beta']);
   });
 
-  it('gives up after stopTimeoutMs, logs, and resolves', async () => {
+  it('gives up after stopTimeoutMs, logs, resolves, and does not exit for a programmatic stop', async () => {
     const { env } = await setup(['alpha']);
     const opts = baseOptions([makeManifest('alpha')], env);
     const { logger, error } = fakeLogger();
+    const exit = vi.fn();
     const hung: WorkerRegistry = {
       register: () => Promise.resolve(),
       deregister: () => new Promise(() => undefined),
@@ -767,42 +772,202 @@ describe('startOrrery shutdown behaviour', () => {
     const orrery = await start({
       ...opts,
       logger,
+      exit,
       stopTimeoutMs: 100,
       workerRegistryFor: () => hung,
     });
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const stopping = orrery.stop();
-    await vi.advanceTimersByTimeAsync(100);
-    await expect(stopping).resolves.toBeUndefined();
-    expect(error).toHaveBeenCalledWith({ timeoutMs: 100 }, expect.stringContaining('deadline'));
+    try {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const stopping = orrery.stop();
+      await vi.advanceTimersByTimeAsync(100);
+      await expect(stopping).resolves.toBeUndefined();
+      expect(error).toHaveBeenCalledWith({ timeoutMs: 100 }, expect.stringContaining('deadline'));
+      expect(exit).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      // The deadline abandons cleanup, so the listener is still open.
+      await Promise.all(orrery.modules.map((m) => m.server.close()));
+    }
   });
 
-  it('aborts ctx.signal of in-flight calls when stop() begins', async () => {
-    const { env, ports } = await setup(['alpha']);
-    let seen: AbortSignal | undefined;
-    let inFlight!: () => void;
-    const entered = new Promise<void>((resolve) => {
-      inFlight = resolve;
+  it('exits via the injected exit when a SIGTERM-initiated stop passes its deadline', async () => {
+    const { env } = await setup(['alpha']);
+    const opts = baseOptions([makeManifest('alpha')], env);
+    const exit = vi.fn();
+    const hung: WorkerRegistry = {
+      register: () => Promise.resolve(),
+      deregister: () => new Promise(() => undefined),
+    };
+    const previous = process.exitCode;
+    process.exitCode = undefined;
+    const orrery = await start({
+      ...opts,
+      exit,
+      installSignalHandlers: true,
+      stopTimeoutMs: 100,
+      workerRegistryFor: () => hung,
     });
-    const orrery = await start(
-      baseOptions(
-        [
-          makeManifest('alpha', {
-            waitForAbort: (signal) => {
-              seen = signal;
-              inFlight();
-            },
-          }),
-        ],
-        env,
-      ),
-    );
-    const call = callPing(ports['alpha'] ?? 0, 'alpha', 'good').catch(() => undefined);
-    await entered;
-    expect(seen?.aborted).toBe(false);
-    await orrery.stop();
-    expect(seen?.aborted).toBe(true);
-    await call;
+    try {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      process.emit('SIGTERM');
+      await vi.advanceTimersByTimeAsync(99);
+      expect(exit).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+    } finally {
+      process.exitCode = previous;
+      vi.useRealTimers();
+      await Promise.all(orrery.modules.map((m) => m.server.close()));
+    }
+  });
+
+  it('clears the stop deadline timer after a normal stop', async () => {
+    const { env } = await setup(['alpha']);
+    const orrery = await start(baseOptions([makeManifest('alpha')], env));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const stopping = orrery.stop();
+    expect(vi.getTimerCount()).toBe(1);
+    await stopping;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  describe('in-flight calls', () => {
+    /** Starts in-flight calls and exposes every ctx.signal the tool has seen. */
+    async function startWithInFlight(opts: Partial<StartOptions>) {
+      const { env, ports } = await setup(['alpha']);
+      const signals: AbortSignal[] = [];
+      const waiters: (() => void)[] = [];
+      const orrery = await start({
+        ...baseOptions(
+          [
+            makeManifest('alpha', {
+              waitForAbort: (signal) => {
+                signals.push(signal);
+                for (const wake of waiters.splice(0)) wake();
+              },
+            }),
+          ],
+          env,
+        ),
+        ...opts,
+      });
+      // `connection: close` matters: with keep-alive, http.Server.close() (which only closes
+      // connections idle at the moment it is called) waits ~3 s for the client to drop them.
+      const clientAbort = new AbortController();
+      const port = ports['alpha'] ?? 0;
+      const call = (): Promise<unknown> =>
+        callPing(port, 'alpha', 'good', { signal: clientAbort.signal, closeConnection: true })
+          .then((r) => r.text())
+          .catch(() => undefined);
+      // Not vi.waitFor: under fake timers it would advance the clock.
+      const seen = async (count: number): Promise<void> => {
+        while (signals.length < count) {
+          await new Promise<void>((resolve) => waiters.push(resolve));
+        }
+      };
+      return { orrery, signals, call, seen, clientAbort };
+    }
+
+    it('keeps ctx.signal live through the drain and aborts it when servers start closing', async () => {
+      const { orrery, signals, call, seen } = await startWithInFlight({ drainMs: 5000 });
+      const first = call();
+      await seen(1);
+
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const stopping = orrery.stop();
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(signals[0]?.aborted).toBe(false);
+
+      // A call arriving mid-drain must not start already-aborted.
+      const second = call();
+      await seen(2);
+      expect(signals[1]?.aborted).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(signals.map((s) => s.aborted)).toEqual([true, true]);
+
+      vi.useRealTimers();
+      await Promise.all([stopping, first, second]);
+    }, 10_000);
+
+    it('aborts ctx.signal when the stop deadline fires before the drain ends', async () => {
+      const hung: WorkerRegistry = {
+        register: () => Promise.resolve(),
+        deregister: () => new Promise(() => undefined),
+      };
+      const { orrery, signals, call, seen, clientAbort } = await startWithInFlight({
+        drainMs: 5000,
+        stopTimeoutMs: 10_000,
+        workerRegistryFor: () => hung,
+      });
+      const first = call();
+      await seen(1);
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const stopping = orrery.stop();
+      await vi.advanceTimersByTimeAsync(9999);
+      expect(signals[0]?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await stopping;
+      expect(signals[0]?.aborted).toBe(true);
+      vi.useRealTimers();
+      clientAbort.abort();
+      await first;
+      await Promise.all(orrery.modules.map((m) => m.server.close()));
+    }, 10_000);
+  });
+
+  describe('timing validation', () => {
+    it.each([
+      ['drain >= timeout', { drainMs: 5000, stopTimeoutMs: 100 }, /drainMs \(5000\) must be less/],
+      ['zero timeout', { drainMs: 0, stopTimeoutMs: 0 }, /stopTimeoutMs must be greater than 0/],
+      ['negative drain', { drainMs: -1, stopTimeoutMs: 100 }, /drainMs must be a non-negative/],
+      [
+        'timeout above the setTimeout limit',
+        { drainMs: 0, stopTimeoutMs: 2 ** 31 },
+        /stopTimeoutMs must be greater than 0 and at most 2147483647/,
+      ],
+    ])('rejects %s before doing any work', async (_label, timings, expected) => {
+      const { env } = await setup(['alpha']);
+      const opts = baseOptions([makeManifest('alpha')], env);
+      const openPorts = vi.fn<OpenPorts>();
+      const error: unknown = await startOrrery({ ...opts, ...timings, openPorts }).catch(
+        (e: unknown) => e,
+      );
+      expect(error).toBeInstanceOf(ConfigError);
+      expect((error as ConfigError).problems.join('\n')).toMatch(expected);
+      expect(openPorts).not.toHaveBeenCalled();
+      expect(opts.registry.registered).toEqual([]);
+    });
+  });
+
+  describe('rollback drain', () => {
+    function registryFailing(module: string): WorkerRegistry {
+      return {
+        register: (r) =>
+          r.module === module ? Promise.reject(new Error('register boom')) : Promise.resolve(),
+        deregister: () => Promise.resolve(),
+      };
+    }
+
+    it('skips the drain when no registration succeeded', async () => {
+      const { env } = await setup(['alpha']);
+      const opts = baseOptions([makeManifest('alpha')], env);
+      const started = Date.now();
+      await expect(
+        startOrrery({ ...opts, drainMs: 5000, workerRegistryFor: () => registryFailing('alpha') }),
+      ).rejects.toThrow('register boom');
+      expect(Date.now() - started).toBeLessThan(2000);
+    });
+
+    it('still drains when an earlier module did register', async () => {
+      const { env } = await setup(['alpha', 'beta']);
+      const opts = baseOptions([makeManifest('alpha'), makeManifest('beta')], env);
+      const started = Date.now();
+      await expect(
+        startOrrery({ ...opts, drainMs: 300, workerRegistryFor: () => registryFailing('beta') }),
+      ).rejects.toThrow('register boom');
+      expect(Date.now() - started).toBeGreaterThanOrEqual(290);
+    });
   });
 
   it.each(['stdio', ''])('refuses to start when MCP_TRANSPORT is %j', async (value) => {
@@ -957,6 +1122,110 @@ describe('startOrrery startup aborts', () => {
       expect(process.exitCode).toBe(143);
       expect(events.sort()).toEqual(['ports.close:alpha', 'ports.close:beta']);
       expect(process.listenerCount('SIGTERM')).toBe(before);
+    });
+
+    /** A registry that runs `onRegister` and then records registrations. */
+    function hookedRegistry(onRegister: (r: WorkerRegistration) => void) {
+      const registry = fakeRegistry();
+      registry.register = (r) => {
+        onRegister(r);
+        registry.registered.push(r);
+        return Promise.resolve();
+      };
+      return registry;
+    }
+
+    it('a SIGINT during startup sets exitCode 130 and rejects', async () => {
+      const { env } = await setup(['alpha']);
+      const before = process.listenerCount('SIGINT');
+      const registry = hookedRegistry(() => process.emit('SIGINT'));
+      const error: unknown = await startOrrery({
+        ...baseOptions([makeManifest('alpha')], env),
+        workerRegistryFor: () => registry,
+        installSignalHandlers: true,
+      }).catch((e: unknown) => e);
+      expect((error as Error).message).toMatch(/aborted by SIGINT/);
+      expect(process.exitCode).toBe(130);
+      expect(registry.deregistered.map((r) => r.module)).toEqual(['alpha']);
+      expect(process.listenerCount('SIGINT')).toBe(before);
+    });
+
+    it('a signal from the first module registration stops before the second module starts', async () => {
+      const { env, ports } = await setup(['alpha', 'beta']);
+      const before = process.listenerCount('SIGTERM');
+      const registry = hookedRegistry((r) => {
+        if (r.module === 'alpha') process.emit('SIGTERM');
+      });
+      const error: unknown = await startOrrery({
+        ...baseOptions([makeManifest('alpha'), makeManifest('beta')], env),
+        workerRegistryFor: () => registry,
+        installSignalHandlers: true,
+      }).catch((e: unknown) => e);
+      expect((error as Error).message).toMatch(/aborted by SIGTERM/);
+      expect(registry.registered.map((r) => r.module)).toEqual(['alpha']);
+      expect(registry.deregistered.map((r) => r.module)).toEqual(['alpha']);
+      await expect(fetch(`${baseUrl(ports['beta'] ?? 0)}/health`)).rejects.toThrow();
+      await expect(fetch(`${baseUrl(ports['alpha'] ?? 0)}/health`)).rejects.toThrow();
+      expect(process.listenerCount('SIGTERM')).toBe(before);
+    });
+
+    it('a signal during the last registration still rolls everything back', async () => {
+      const { env, ports } = await setup(['alpha', 'beta']);
+      const before = process.listenerCount('SIGTERM');
+      const registry = hookedRegistry((r) => {
+        if (r.module === 'beta') process.emit('SIGTERM');
+      });
+      const error: unknown = await startOrrery({
+        ...baseOptions([makeManifest('alpha'), makeManifest('beta')], env),
+        workerRegistryFor: () => registry,
+        installSignalHandlers: true,
+      }).catch((e: unknown) => e);
+      expect((error as Error).message).toMatch(/aborted by SIGTERM/);
+      expect(registry.registered.map((r) => r.module)).toEqual(['alpha', 'beta']);
+      expect(registry.deregistered.map((r) => r.module)).toEqual(['alpha', 'beta']);
+      for (const port of Object.values(ports)) {
+        await expect(fetch(`${baseUrl(port)}/health`)).rejects.toThrow();
+      }
+      expect(process.listenerCount('SIGTERM')).toBe(before);
+    });
+
+    it.each([
+      ['SIGTERM', 143],
+      ['SIGINT', 130],
+    ] as const)('a second %s during startup exits immediately with %i', async (signal, code) => {
+      const { env } = await setup(['alpha', 'beta']);
+      const events: string[] = [];
+      const before = process.listenerCount(signal);
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const openPorts = vi.fn<OpenPorts>(async (_url, mod) => {
+        if (mod.name === 'beta') await gate;
+        return portsFor(events, mod.name);
+      });
+      const exit = vi.fn();
+      const opts = baseOptions(
+        [makeManifest('alpha'), makeManifest('beta')],
+        valkeyEnv2(env, ['alpha', 'beta']),
+      );
+      const settled = startOrrery({
+        ...withoutRegistry(opts),
+        openPorts,
+        exit,
+        installSignalHandlers: true,
+      }).catch((e: unknown) => e);
+      await vi.waitFor(() => {
+        expect(openPorts).toHaveBeenCalledTimes(2);
+      });
+      process.emit(signal);
+      expect(exit).not.toHaveBeenCalled();
+      process.emit(signal);
+      expect(exit).toHaveBeenCalledExactlyOnceWith(code);
+      release();
+      const error = await settled;
+      expect((error as Error).message).toMatch(/aborted by/);
+      expect(process.listenerCount(signal)).toBe(before);
     });
 
     it('a SIGTERM after startup stops and removes handlers', async () => {

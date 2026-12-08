@@ -78,8 +78,18 @@ function resolveError<B>(
   tool: BoundaryTool<B>,
   deps: BoundaryDeps<B>,
   log: OrreryLogger,
+  cancelledByShutdown: boolean,
 ): OrreryError {
   if (err instanceof OrreryError) return err;
+  if (cancelledByShutdown) {
+    return new BackendUnavailableError({
+      message: 'the service is shutting down',
+      action:
+        'The service is restarting; retry shortly. If this was a write, check the current state first.',
+      retryable: 'maybe',
+      cause: err,
+    });
+  }
   const mappers: [string, ErrorMapper | undefined][] = [
     ['tool', tool.mapError],
     ['module', deps.moduleMapError],
@@ -146,6 +156,8 @@ export function createToolHandler<B>(
       correlationId,
     });
     let timer: NodeJS.Timeout | undefined;
+    let timedOut = false;
+    let executeStarted = false;
 
     try {
       if (mcp.auth === undefined) throw new Error('no authenticated user in request context');
@@ -160,7 +172,6 @@ export function createToolHandler<B>(
       });
 
       const timeoutMs = tool.timeout ?? DEFAULT_TOOL_TIMEOUT_MS;
-      let timedOut = false;
       const controller = new AbortController();
       const signal =
         deps.shutdownSignal === undefined
@@ -174,14 +185,23 @@ export function createToolHandler<B>(
           reason.name = 'TimeoutError';
           timedOut = true;
           controller.abort(reason);
+          const message = `the operation timed out after ${formatSeconds(timeoutMs)} seconds`;
           reject(
-            new BackendUnavailableError({
-              message: `the operation timed out after ${formatSeconds(timeoutMs)} seconds`,
-              action:
-                'The operation may still have completed. Check the current state before retrying, especially for writes.',
-              retryable: 'maybe',
-              cause: reason,
-            }),
+            executeStarted
+              ? new BackendUnavailableError({
+                  message,
+                  action:
+                    'The operation may still have completed. Check the current state before retrying, especially for writes.',
+                  retryable: 'maybe',
+                  cause: reason,
+                })
+              : // Nothing has run against the backend yet, so a retry is safe.
+                new BackendUnavailableError({
+                  message,
+                  action: 'The operation had not started yet. Retry.',
+                  retryable: 'yes',
+                  cause: reason,
+                }),
           );
         }, timeoutMs);
       });
@@ -214,6 +234,7 @@ export function createToolHandler<B>(
           correlationId,
           signal,
         };
+        executeStarted = true;
         return tool.execute(args, ctx);
       })();
       // If the timeout wins, a later rejection of `run` must not become unhandled.
@@ -224,7 +245,13 @@ export function createToolHandler<B>(
     } catch (err) {
       // A ProtocolError caught here came from tool/backend code (FastMCP validates input and
       // scopes before the handler), so it is mapped and rendered like any other error.
-      let resolved = resolveError(err, tool, deps, log);
+      let resolved = resolveError(
+        err,
+        tool,
+        deps,
+        log,
+        deps.shutdownSignal?.aborted === true && !timedOut,
+      );
       resolved = await withLinkUrl(resolved, sub, deps.linkSigner, log);
       logErrorChain(log, resolved, { code: resolved.code }, 'tool call failed');
       recordErrorChain(span, resolved);

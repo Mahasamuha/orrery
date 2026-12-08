@@ -14,8 +14,6 @@ describe('sdkMapError', () => {
   it.each([
     [401, CredentialRejectedError],
     [403, InvalidRequestError],
-    [400, InvalidRequestError],
-    [422, InvalidRequestError],
     [408, BackendUnavailableError],
     [404, NotFoundError],
     [409, ConflictError],
@@ -31,8 +29,17 @@ describe('sdkMapError', () => {
     expect(out?.cause).toBe(input);
   });
 
-  it.each([200, 418, 600])('returns undefined for HTTP %i', (status) => {
+  it.each([200, 400, 418, 422, 600])('returns undefined for HTTP %i', (status) => {
     expect(sdkMapError(new BackendHttpError(status, 'x'))).toBeUndefined();
+  });
+
+  it('maps 408 to retryable BackendUnavailable', () => {
+    expect(sdkMapError(new BackendHttpError(408, 'x'))?.retryable).toBe('yes');
+  });
+
+  it('passes an existing OrreryError through unchanged', () => {
+    const nf = new NotFoundError();
+    expect(sdkMapError(nf)).toBe(nf);
   });
 
   it('does not send a 403 to re-link', () => {

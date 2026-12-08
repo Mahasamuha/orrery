@@ -1,34 +1,15 @@
-import {
-  CLIENT_CAPABILITIES_META_KEY,
-  CLIENT_INFO_META_KEY,
-  PROTOCOL_VERSION_META_KEY,
-} from '@modelcontextprotocol/server';
 import type { TokenVerifier } from '@prefecthq/fastmcp-ts/server';
-import { request } from 'node:http';
-import { createServer } from 'node:net';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { loadManifest } from './manifest.js';
 import { OrreryModule } from './module.js';
 import { buildModuleServer } from './server.js';
 import type { ModuleServer } from './server.js';
+import { freePort, rawRequest } from './testing/http-test-server.js';
+import { mcpHeaders, rpcBody } from './testing/rpc.js';
 import { OrreryTool } from './tool.js';
 import type { CredentialStore, LinkStateSigner, OrreryLogger, ScopeDefinition } from './types.js';
 
-const PROTOCOL_VERSION = '2026-07-28';
-
-async function freePort(): Promise<number> {
-  const srv = createServer();
-  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
-  const address = srv.address();
-  await new Promise<void>((resolve) =>
-    srv.close(() => {
-      resolve();
-    }),
-  );
-  if (address === null || typeof address === 'string') throw new Error('no port');
-  return address.port;
-}
 const SECRET = 'hunter2-super-secret';
 
 class FakeModule extends OrreryModule<{ id: string }> {
@@ -176,26 +157,8 @@ async function rpc(
   const response = await ms.server.fetch(
     new Request('http://localhost/mcp', {
       method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-        'mcp-protocol-version': PROTOCOL_VERSION,
-        'mcp-method': method,
-        ...(typeof params['name'] === 'string' ? { 'mcp-name': params['name'] } : {}),
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method,
-        params: {
-          ...params,
-          _meta: {
-            [PROTOCOL_VERSION_META_KEY]: PROTOCOL_VERSION,
-            [CLIENT_CAPABILITIES_META_KEY]: {},
-            [CLIENT_INFO_META_KEY]: { name: 'server-test', version: '0.0.0' },
-          },
-        },
-      }),
+      headers: mcpHeaders(method, params),
+      body: rpcBody(1, method, params),
     }),
     {
       authInfo: {
@@ -297,39 +260,17 @@ describe('origin and host guards (real listener)', () => {
   const PUBLIC_HOST = 'fake.example.test';
   const PUBLIC_ORIGIN = 'https://fake.example.test';
 
-  async function post(
-    port: number,
-    headers: Record<string, string>,
-  ): Promise<{ status: number; body: string }> {
-    return new Promise((resolve, reject) => {
-      const req = request(
-        {
-          host: '127.0.0.1',
-          port,
-          path: '/mcp',
-          method: 'POST',
-          headers: {
-            host: PUBLIC_HOST,
-            authorization: 'Bearer tok',
-            'content-type': 'application/json',
-            accept: 'application/json, text/event-stream',
-            ...headers,
-          },
-        },
-        (res) => {
-          let body = '';
-          res.on('data', (chunk: Buffer) => {
-            body += chunk.toString();
-          });
-          res.on('end', () => {
-            resolve({ status: res.statusCode ?? 0, body });
-          });
-        },
-      );
-      req.on('error', reject);
-      req.end('{"jsonrpc":"2.0","id":1,"method":"ping"}');
+  const ping = (port: number, headers: Record<string, string>) =>
+    rawRequest(port, PUBLIC_HOST, {
+      method: 'POST',
+      path: '/mcp',
+      headers: {
+        ...mcpHeaders('tools/list', {}),
+        authorization: 'Bearer tok',
+        ...headers,
+      },
+      body: rpcBody(1, 'tools/list', {}),
     });
-  }
 
   async function withServer(run: (port: number) => Promise<void>): Promise<void> {
     const verifier: TokenVerifier = {
@@ -360,18 +301,18 @@ describe('origin and host guards (real listener)', () => {
 
   it('accepts the public origin and no Origin, rejects any other origin', async () => {
     await withServer(async (port) => {
-      const allowed = await post(port, { origin: PUBLIC_ORIGIN });
-      expect(allowed.status).not.toBe(403);
-      const none = await post(port, {});
-      expect(none.status).not.toBe(403);
-      const evil = await post(port, { origin: 'https://evil.example' });
+      const allowed = await ping(port, { origin: PUBLIC_ORIGIN });
+      expect(allowed.status).toBe(200);
+      const none = await ping(port, {});
+      expect(none.status).toBe(200);
+      const evil = await ping(port, { origin: 'https://evil.example' });
       expect(evil.status).toBe(403);
     });
   });
 
   it('rejects an unexpected Host header', async () => {
     await withServer(async (port) => {
-      const res = await post(port, { host: 'evil.example' });
+      const res = await ping(port, { host: 'evil.example' });
       expect(res.status).toBe(403);
     });
   });

@@ -18,29 +18,35 @@ Process-wide:
 | `ORRERY_VALKEY_URL`          | no       | unset                       | `redis://` or `rediss://`, no credentials in the URL. Unset means stub credential store and registry (logs a warning). When set, every module needs its Valkey variables below. |
 | `ORRERY_WORKER_ID`           | no       | `<hostname>-<pid>-<random>` | Must match the worker-id pattern in `names.ts`.                                                                                                                                 |
 | `ORRERY_ADVERTISE_HOST`      | no       | OS hostname                 | Registered worker URL is `http://<advertise host>:<module port>`.                                                                                                               |
-| `ORRERY_SHUTDOWN_DRAIN_MS`   | no       | `3000`                      | Wait after deregistering, before closing servers, so the router stops sending traffic.                                                                                          |
-| `ORRERY_SHUTDOWN_TIMEOUT_MS` | no       | `30000`                     | Hard deadline for the whole shutdown; remaining cleanup is abandoned and logged.                                                                                                |
+| `ORRERY_SHUTDOWN_DRAIN_MS`   | no       | `3000`                      | Wait after deregistering, before aborting in-flight calls, so the router stops sending traffic. Must satisfy 0 <= drain < timeout.                                              |
+| `ORRERY_SHUTDOWN_TIMEOUT_MS` | no       | `30000`                     | Hard deadline for the whole shutdown; remaining cleanup is abandoned and logged, and a signal-initiated stop then exits the process. At most 2147483647.                        |
 | `MCP_TRANSPORT`              | no       | unset                       | Read from the real process environment by fastmcp. Must be unset or `http`; anything else aborts startup.                                                                       |
 
 Per module:
 
-| Variable                             | Required                 | Default                  | Notes                                                                                                                                                        |
-| ------------------------------------ | ------------------------ | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `ORRERY_<NAME>_PORT`                 | yes                      | -                        | Integer 1-65535.                                                                                                                                             |
-| `ORRERY_<NAME>_HOST`                 | no                       | `0.0.0.0`                | Bind address.                                                                                                                                                |
-| `ORRERY_<NAME>_PUBLIC_URL`           | yes                      | -                        | Absolute http(s) origin clients use; no path, query or fragment. Its hostname is the only Host and Origin the server accepts. Must be unique across modules. |
-| `ORRERY_<NAME>_MCP_PATH`             | no                       | `/mcp`                   | Must start with `/`.                                                                                                                                         |
-| `ORRERY_<NAME>_AUDIENCE`             | no                       | `<PUBLIC_URL><MCP_PATH>` | Token audience; must be unique across modules.                                                                                                               |
-| `ORRERY_<NAME>_VALKEY_USER`          | with `ORRERY_VALKEY_URL` | -                        | Valkey ACL user for this module.                                                                                                                             |
-| `ORRERY_<NAME>_VALKEY_PASSWORD_FILE` | with `ORRERY_VALKEY_URL` | -                        | Path to the password file (Docker secret). Exclusive with `..._VALKEY_PASSWORD`.                                                                             |
-| `ORRERY_<NAME>_VALKEY_PASSWORD`      | alternative to the file  | -                        | Inline password; local development only. Must not be blank.                                                                                                  |
-| `ORRERY_<NAME>_SEAL_KEY_FILE`        | with `ORRERY_VALKEY_URL` | -                        | Path to the module's X25519 private seal key (see `orrery-keygen`).                                                                                          |
+| Variable                             | Required                 | Default                  | Notes                                                                                                                                                                     |
+| ------------------------------------ | ------------------------ | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ORRERY_<NAME>_PORT`                 | yes                      | -                        | Integer 1-65535; must be unique across modules.                                                                                                                           |
+| `ORRERY_<NAME>_HOST`                 | no                       | `0.0.0.0`                | Bind address.                                                                                                                                                             |
+| `ORRERY_<NAME>_PUBLIC_URL`           | yes                      | -                        | Absolute http(s) origin clients use; no path, query or fragment. Its hostname is the only Host and Origin the server accepts. The hostname must be unique across modules. |
+| `ORRERY_<NAME>_MCP_PATH`             | no                       | `/mcp`                   | Must start with `/`.                                                                                                                                                      |
+| `ORRERY_<NAME>_AUDIENCE`             | no                       | `<PUBLIC_URL><MCP_PATH>` | Token audience; must be unique across modules.                                                                                                                            |
+| `ORRERY_<NAME>_VALKEY_USER`          | with `ORRERY_VALKEY_URL` | -                        | Valkey ACL user for this module.                                                                                                                                          |
+| `ORRERY_<NAME>_VALKEY_PASSWORD_FILE` | with `ORRERY_VALKEY_URL` | -                        | Path to the password file (Docker secret). Exclusive with `..._VALKEY_PASSWORD`.                                                                                          |
+| `ORRERY_<NAME>_VALKEY_PASSWORD`      | alternative to the file  | -                        | Inline password; local development only. Must not be blank.                                                                                                               |
+| `ORRERY_<NAME>_SEAL_KEY_FILE`        | with `ORRERY_VALKEY_URL` | -                        | Path to the module's X25519 private seal key (see `orrery-keygen`).                                                                                                       |
+
+## Shutdown and timeouts
+
+Shutdown runs in order: deregister every module from the router, wait the drain period, abort in-flight tool calls (`ctx.signal`), close the servers, close Valkey. The whole sequence is bounded by `ORRERY_SHUTDOWN_TIMEOUT_MS`; when it elapses, a signal-initiated stop (SIGINT/SIGTERM) exits the process. Constraint: `0 <= ORRERY_SHUTDOWN_DRAIN_MS < ORRERY_SHUTDOWN_TIMEOUT_MS <= 2147483647`. A call cancelled by shutdown is rendered as a retryable-maybe "service is restarting" error.
+
+Tool timeouts: a tool without `timeout` gets 30 s (`DEFAULT_TOOL_TIMEOUT_MS`); a declared timeout must be a positive integer of at most 2147483647 ms (2^31-1, the `setTimeout` limit). The timer also covers credential lookup and backend construction. Valkey commands (get/set/del/ping) time out after 2 s by default.
 
 ## Routes
 
 Each module server listens on its own port:
 
-- `<MCP_PATH>` (default `/mcp`): MCP over stateless HTTP. Bearer token required; Host and Origin must match the public hostname.
+- `<MCP_PATH>` (default `/mcp`): MCP over stateless HTTP. Bearer token required; Host and Origin must match the public hostname. The Origin check is hostname-only (fastmcp), so an Origin on a different port of the same host passes it; the bearer token is still required.
 - `/health`: liveness probe, no auth.
 - `/link`: `501` stub until linking is built.
 - RFC 9728 protected-resource metadata: served by fastmcp's auth provider (names in `scopes_supported`). The edge app serves the public metadata.
