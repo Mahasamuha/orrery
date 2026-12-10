@@ -27,6 +27,8 @@ export interface ModuleServerDeps {
   /** Override token verification (tests). Default: createAsterismAuth({...}) for this module's audience. */
   readonly auth?: TokenVerifier | RemoteAuthProvider<TokenVerifier>;
   readonly version?: string;
+  /** Aborts when the process begins shutting down; forwarded to tool contexts as part of `ctx.signal`. */
+  readonly shutdownSignal?: AbortSignal;
 }
 
 export interface ModuleServer<B = unknown> {
@@ -46,6 +48,7 @@ export function buildModuleServer<B>(
   const { module, tools } = loaded;
   const { config } = deps;
   const log = deps.log.child({ module: module.name });
+  const publicHostname = new URL(config.publicUrl).hostname;
 
   const auth =
     deps.auth ??
@@ -64,8 +67,13 @@ export function buildModuleServer<B>(
     version: deps.version ?? DEFAULT_VERSION,
     ...(module.instructions !== undefined ? { instructions: module.instructions } : {}),
     auth,
-    // Traefik passes the public Host through; anything else is a rebinding attempt.
-    dnsRebinding: { allowedHosts: [new URL(config.publicUrl).hostname] },
+    // Traefik passes the public Host through; anything else is a rebinding attempt. The Origin
+    // allowlist must be explicit too: fastmcp otherwise defaults it to localhost-only, rejecting
+    // browser clients. Despite the name, `allowedOrigins` holds origin *hostnames* (not origins).
+    dnsRebinding: {
+      allowedHosts: [publicHostname],
+      allowedOrigins: [publicHostname],
+    },
     // Outermost first: the safety net must wrap everything else.
     middleware: [
       createSafetyNetMiddleware({ moduleDisplayName: module.displayName, log }),
@@ -83,6 +91,7 @@ export function buildModuleServer<B>(
     createBackend: (credential, user) => module.createBackendClient(credential, user),
     moduleMapError,
     getContext: () => server.getContext(),
+    ...(deps.shutdownSignal !== undefined ? { shutdownSignal: deps.shutdownSignal } : {}),
   };
 
   for (const tool of tools) {
@@ -101,7 +110,7 @@ export function buildModuleServer<B>(
       ...(tool.title !== undefined ? { title: tool.title } : {}),
       ...(tool.annotations !== undefined ? { annotations: { ...tool.annotations } } : {}),
       ...(tool.output !== undefined ? { output: tool.output } : {}),
-      ...(tool.requiredScopes.length > 0 ? { auth: requireScopes(...tool.requiredScopes) } : {}),
+      auth: requireScopes(...tool.requiredScopes),
     };
     server.tool(toolConfig, createToolHandler(boundaryTool, boundaryDeps));
   }

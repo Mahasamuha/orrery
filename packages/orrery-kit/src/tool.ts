@@ -13,11 +13,14 @@ export abstract class OrreryTool<I extends StandardSchemaV1 = StandardSchemaV1, 
   abstract readonly input: I;
   readonly output?: StandardSchemaV1;
   readonly annotations?: ToolAnnotations;
-  /** Scopes the caller must hold; each must be declared by the owning module. */
+  /** Scopes the caller must hold; non-empty, each declared by the owning module. */
   abstract readonly requiredScopes: readonly string[];
   /** Whether the tool needs a linked backend credential. */
   readonly needsCredential: boolean = true;
-  /** Milliseconds; enforced by the kit, never passed to FastMCP. */
+  /**
+   * Milliseconds; enforced by the kit (covers credential lookup and execute), never passed to
+   * FastMCP. Defaults to 30_000 when unset; at most 2_147_483_647.
+   */
   readonly timeout?: number;
 
   abstract execute(input: SchemaOutput<I>, ctx: ToolContext<B>): Promise<unknown>;

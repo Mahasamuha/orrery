@@ -4,7 +4,7 @@ import {
   BackendUnavailableError,
   ConflictError,
   CredentialRejectedError,
-  InternalError,
+  InvalidRequestError,
   NotFoundError,
   RateLimitedError,
 } from './classes.js';
@@ -13,7 +13,8 @@ import { sdkMapError } from './map.js';
 describe('sdkMapError', () => {
   it.each([
     [401, CredentialRejectedError],
-    [403, CredentialRejectedError],
+    [403, InvalidRequestError],
+    [408, BackendUnavailableError],
     [404, NotFoundError],
     [409, ConflictError],
     [412, ConflictError],
@@ -30,6 +31,22 @@ describe('sdkMapError', () => {
 
   it.each([200, 400, 418, 422, 600])('returns undefined for HTTP %i', (status) => {
     expect(sdkMapError(new BackendHttpError(status, 'x'))).toBeUndefined();
+  });
+
+  it('maps 408 to retryable BackendUnavailable', () => {
+    expect(sdkMapError(new BackendHttpError(408, 'x'))?.retryable).toBe('yes');
+  });
+
+  it('passes an existing OrreryError through unchanged', () => {
+    const nf = new NotFoundError();
+    expect(sdkMapError(nf)).toBe(nf);
+  });
+
+  it('does not send a 403 to re-link', () => {
+    const out = sdkMapError(new BackendHttpError(403, 'x'));
+    expect(out).not.toBeInstanceOf(CredentialRejectedError);
+    expect(out?.message).toContain('not permitted');
+    expect(out?.action).not.toContain('re-link');
   });
 
   it('carries retryAfterSeconds on 429', () => {
@@ -77,10 +94,5 @@ describe('sdkMapError', () => {
     expect(sdkMapError(Object.assign(new Error('x'), { code: 'ECONNRESET' }))).toBeUndefined();
     expect(sdkMapError('string')).toBeUndefined();
     expect(sdkMapError(undefined)).toBeUndefined();
-  });
-
-  it('returns OrreryErrors unchanged', () => {
-    const e = new InternalError();
-    expect(sdkMapError(e)).toBe(e);
   });
 });

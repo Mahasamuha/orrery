@@ -3,7 +3,13 @@ import type { Span } from '@opentelemetry/api';
 import { describe, expect, it, vi } from 'vitest';
 import type { OrreryLogger } from '../types.js';
 import { BackendHttpError } from './backend-http-error.js';
-import { errorChain, logErrorChain, recordErrorChain, serializeChain } from './chain.js';
+import {
+  errorChain,
+  logErrorChain,
+  recordErrorChain,
+  scrubSecrets,
+  serializeChain,
+} from './chain.js';
 import { InternalError } from './classes.js';
 
 describe('errorChain / serializeChain', () => {
@@ -88,6 +94,35 @@ describe('logErrorChain', () => {
   });
 });
 
+describe('logErrorChain scrubbing', () => {
+  function capture(): { log: OrreryLogger; calls: Record<string, unknown>[] } {
+    const calls: Record<string, unknown>[] = [];
+    const log: OrreryLogger = {
+      debug: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: (o) => void calls.push(o),
+      child: () => log,
+    };
+    return { log, calls };
+  }
+
+  it('scrubs a non-Error throw value', () => {
+    const { log, calls } = capture();
+    logErrorChain(log, 'Bearer abcdefghijklmnop1234567890', {}, 'm');
+    expect(JSON.stringify(calls)).not.toContain('abcdefghijklmnop');
+    expect(JSON.stringify(calls)).toContain('[REDACTED]');
+  });
+
+  it('scrubs a token in a stack trace', () => {
+    const { log, calls } = capture();
+    const err = new Error('failed');
+    err.stack = 'Error: failed\n    at call (https://h/x?access_token=abc123secret)';
+    logErrorChain(log, err, {}, 'm');
+    expect(JSON.stringify(calls)).not.toContain('abc123secret');
+  });
+});
+
 describe('recordErrorChain', () => {
   it('records every level and sets ERROR status', () => {
     const span = { recordException: vi.fn(), setStatus: vi.fn() };
@@ -98,9 +133,103 @@ describe('recordErrorChain', () => {
     expect(span.setStatus).toHaveBeenCalledWith({ code: SpanStatusCode.ERROR });
   });
 
+  it('scrubs a non-Error value', () => {
+    const span = { recordException: vi.fn(), setStatus: vi.fn() };
+    recordErrorChain(span as unknown as Span, 'Bearer abcdefghijklmnop1234567890');
+    expect(span.recordException).toHaveBeenCalledWith('Bearer [REDACTED]');
+  });
+
+  it('passes the original through when nothing was scrubbed', () => {
+    const span = { recordException: vi.fn(), setStatus: vi.fn() };
+    const e = new Error('clean');
+    recordErrorChain(span as unknown as Span, e);
+    expect(span.recordException.mock.calls[0]?.[0]).toBe(e);
+  });
+
+  it('records a scrubbed copy when the message had a secret', () => {
+    const span = { recordException: vi.fn(), setStatus: vi.fn() };
+    const e = new Error('Bearer abcdefghijklmnop1234567890');
+    recordErrorChain(span as unknown as Span, e);
+    const rec = span.recordException.mock.calls[0]?.[0] as Error;
+    expect(rec).not.toBe(e);
+    expect(rec.message).toBe('Bearer [REDACTED]');
+  });
+
   it('is a no-op without a span', () => {
     expect(() => {
       recordErrorChain(undefined, new Error('x'));
     }).not.toThrow();
+  });
+});
+
+describe('scrubSecrets', () => {
+  it('redacts Bearer and Basic credentials', () => {
+    expect(scrubSecrets('Authorization: Bearer abc123def456ghi789.jkl')).toBe(
+      'Authorization: Bearer [REDACTED]',
+    );
+    expect(scrubSecrets('Basic dXNlcjpwdw==')).toBe('Basic [REDACTED]');
+  });
+
+  it('leaves ordinary words after bearer/basic alone', () => {
+    expect(scrubSecrets('basic validation failed')).toBe('basic validation failed');
+    expect(scrubSecrets('bearer token missing')).toBe('bearer token missing');
+    expect(scrubSecrets('Basic auth is required')).toBe('Basic auth is required');
+  });
+
+  it('redacts lowercase bearer tokens', () => {
+    expect(scrubSecrets('authorization: bearer abcdefghijklmnop1234')).toBe(
+      'authorization: bearer [REDACTED]',
+    );
+  });
+
+  it('redacts a bare JWT', () => {
+    const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJl';
+    expect(scrubSecrets(`token was ${jwt} for user`)).toBe('token was [REDACTED] for user');
+  });
+
+  it.each([
+    'token',
+    'access_token',
+    'api_key',
+    'apikey',
+    'key',
+    'password',
+    'secret',
+    'sig',
+    'signature',
+  ])('redacts the %s query param', (name) => {
+    expect(scrubSecrets(`https://h/x?a=1&${name}=s3cr3t&b=2`)).toBe(
+      `https://h/x?a=1&${name}=[REDACTED]&b=2`,
+    );
+  });
+
+  it('redacts secret query params and keeps others', () => {
+    expect(scrubSecrets('GET https://h/x?api_key=k1&ok=1&Signature=s2#f')).toBe(
+      'GET https://h/x?api_key=[REDACTED]&ok=1&Signature=[REDACTED]#f',
+    );
+  });
+
+  it('redacts URL userinfo passwords', () => {
+    expect(scrubSecrets('connect redis://u:pw@h:6379/0')).toBe(
+      'connect redis://u:[REDACTED]@h:6379/0',
+    );
+  });
+
+  it('leaves plain text alone', () => {
+    expect(scrubSecrets('connect failed password=hunter2')).toBe('connect failed password=hunter2');
+  });
+
+  it('scrubs messages and stacks in the chain and on span events', () => {
+    const leaky = new Error('Bearer abc123def456ghi789 to https://u:pw@h/x?api_key=k1&ok=1');
+    const err = new InternalError({ cause: leaky });
+    const serialized = JSON.stringify(serializeChain(err));
+    for (const s of ['abc123def456', ':pw@', 'k1']) expect(serialized).not.toContain(s);
+    expect(serialized).toContain('ok=1');
+
+    const span = { recordException: vi.fn(), setStatus: vi.fn() };
+    recordErrorChain(span as unknown as Span, err);
+    const events = JSON.stringify(span.recordException.mock.calls);
+    for (const s of ['abc123def456', ':pw@', 'k1']) expect(events).not.toContain(s);
+    expect(events).toContain('ok=1');
   });
 });

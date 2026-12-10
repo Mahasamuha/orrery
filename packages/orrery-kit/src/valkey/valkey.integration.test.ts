@@ -4,16 +4,10 @@
  */
 import { randomBytes } from 'node:crypto';
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TokenValidationError } from '@mahasamuha/asterism-verify';
 import type { Principal, Verifier } from '@mahasamuha/asterism-verify';
-import {
-  CLIENT_CAPABILITIES_META_KEY,
-  CLIENT_INFO_META_KEY,
-  PROTOCOL_VERSION_META_KEY,
-} from '@modelcontextprotocol/server';
 import { createClient } from 'redis';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -23,6 +17,8 @@ import type { SealKeyPair } from '../crypto/types.js';
 import { defineModule } from '../manifest.js';
 import { OrreryModule } from '../module.js';
 import { startOrrery } from '../start.js';
+import { freePort } from '../testing/http-test-server.js';
+import { mcpHeaders, rpcBody } from '../testing/rpc.js';
 import { OrreryTool } from '../tool.js';
 import type { ModuleRuntimeConfig, ModuleValkeyConfig, OrreryLogger } from '../types.js';
 import type { ScopeDefinition } from '../types.js';
@@ -37,7 +33,6 @@ const ADMIN_PW = process.env['ORRERY_IT_VALKEY_ADMIN_PASSWORD'] ?? '';
 const TASKS_PW = process.env['ORRERY_IT_VALKEY_MOD_TASKS_PASSWORD'] ?? '';
 const CALENDAR_PW = process.env['ORRERY_IT_VALKEY_MOD_CALENDAR_PASSWORD'] ?? '';
 
-const PROTOCOL_VERSION = '2026-07-28';
 const RUN = randomBytes(4).toString('hex');
 
 function quietLogger(): OrreryLogger {
@@ -74,19 +69,6 @@ async function rejection(promise: Promise<unknown>): Promise<unknown> {
     return err;
   }
   throw new Error('expected promise to reject');
-}
-
-async function freePort(): Promise<number> {
-  const srv = createServer();
-  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
-  const address = srv.address();
-  await new Promise<void>((resolve) =>
-    srv.close(() => {
-      resolve();
-    }),
-  );
-  if (address === null || typeof address === 'string') throw new Error('no port');
-  return address.port;
 }
 
 async function openAdmin() {
@@ -358,30 +340,11 @@ describe.skipIf(!process.env['ORRERY_IT_VALKEY_URL'])('Valkey integration', () =
       text: string;
     }> {
       const tool = 'tasks_secret_length';
+      const params = { name: tool, arguments: {} };
       const res = await fetch(`http://localhost:${String(port)}/mcp`, {
         method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          accept: 'application/json, text/event-stream',
-          'mcp-protocol-version': PROTOCOL_VERSION,
-          'mcp-method': 'tools/call',
-          'mcp-name': tool,
-          authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'tools/call',
-          params: {
-            name: tool,
-            arguments: {},
-            _meta: {
-              [PROTOCOL_VERSION_META_KEY]: PROTOCOL_VERSION,
-              [CLIENT_CAPABILITIES_META_KEY]: {},
-              [CLIENT_INFO_META_KEY]: { name: 'valkey-it', version: '0.0.0' },
-            },
-          },
-        }),
+        headers: { ...mcpHeaders('tools/call', params), authorization: `Bearer ${token}` },
+        body: rpcBody(1, 'tools/call', params),
       });
       const body = (await res.json()) as {
         result?: { isError?: boolean; content?: { type: string; text?: string }[] };

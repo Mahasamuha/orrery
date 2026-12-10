@@ -5,6 +5,7 @@ import type { KvClient, KvConnectionOptions } from './kv.js';
 /** Max reconnect delay. */
 const MAX_BACKOFF_MS = 5000;
 const BASE_BACKOFF_MS = 50;
+export const DEFAULT_COMMAND_TIMEOUT_MS = 2000;
 
 /** The slice of the node-redis client this adapter uses. */
 export interface RedisLike {
@@ -80,6 +81,25 @@ export function createReconnectPolicy(
   };
 }
 
+/**
+ * Rejects if `command` does not settle in `ms`. node-redis' `disableOfflineQueue` only helps when
+ * the socket is known to be down; on a half-open TCP connection a command would wait forever.
+ * (The abandoned command may still complete server-side.)
+ */
+async function withTimeout<T>(command: () => Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error('Valkey command timed out'));
+    }, ms);
+  });
+  try {
+    return await Promise.race([command(), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function assertNoUserinfo(url: string): void {
   let parsed: URL;
   try {
@@ -148,19 +168,20 @@ export async function connectKv(
   }
 
   let closing: Promise<void> | undefined;
+  const timeoutMs = opts.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
 
   return {
     async get(key) {
-      return (await client.get(key)) ?? undefined;
+      return (await withTimeout(() => client.get(key), timeoutMs)) ?? undefined;
     },
     async set(key, value) {
-      await client.set(key, value);
+      await withTimeout(() => client.set(key, value), timeoutMs);
     },
     async del(key) {
-      return client.del(key);
+      return withTimeout(() => client.del(key), timeoutMs);
     },
     async ping() {
-      const reply = await client.ping();
+      const reply = await withTimeout(() => client.ping(), timeoutMs);
       if (reply !== 'PONG') {
         throw new Error(`unexpected PING reply: ${reply}`);
       }

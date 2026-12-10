@@ -80,4 +80,23 @@ describe('createLogger', () => {
     expect(line['credential']).toBe('[redacted]');
     expect(line['token']).toBe('[redacted]');
   });
+
+  it('redacts nested and variant secret paths', () => {
+    const s = sink();
+    const log = createLogger({ level: 'info', destination: s.destination });
+    log.info(
+      {
+        req: { headers: { authorization: 'Bearer abc', cookie: 'sess=1', accept: 'ok' } },
+        creds: { inner: { secret: 'x', token: 't1' } },
+        password: 'p',
+        cfg: { apiKey: 'k', privateKey: 'pk' },
+      },
+      'm',
+    );
+    const raw = JSON.stringify(s.lines()[0]);
+    for (const leaked of ['Bearer abc', 'sess=1', '"x"', 't1', '"p"', '"k"', '"pk"']) {
+      expect(raw).not.toContain(leaked);
+    }
+    expect(raw).toContain('"accept":"ok"');
+  });
 });

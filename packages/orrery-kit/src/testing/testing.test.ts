@@ -1,4 +1,5 @@
 import { TokenValidationError } from '@mahasamuha/asterism-verify';
+import { ProtocolErrorCode } from '@modelcontextprotocol/server';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { defineModule } from '../manifest.js';
@@ -82,11 +83,12 @@ class Whoami extends OrreryTool<z.ZodObject<Record<string, never>>, NotesBackend
   readonly name = 'whoami';
   readonly description = 'returns the caller';
   readonly input = z.object({});
-  readonly requiredScopes: readonly string[] = [];
+  readonly requiredScopes = ['notes.read'];
   override readonly needsCredential = false;
 
   execute(_input: unknown, ctx: Ctx): Promise<unknown> {
-    return Promise.resolve(ctx.user.sub);
+    const { sub, clientId, claims } = ctx.user;
+    return Promise.resolve(JSON.stringify({ sub, clientId, claims }));
   }
 }
 
@@ -141,16 +143,37 @@ describe('createTestClient', () => {
     expect(names).not.toContain('add_note');
     expect((await client.listTools()).map((t) => t.name)).toContain('add_note');
 
+    const before = stub.calls.length;
     const out = await reader.callTool('add_note', { text: 'x', color: 'red' });
     expect(out.kind).toBe('protocol-error');
+    if (out.kind !== 'protocol-error') return;
+    expect(out.code).toBe(ProtocolErrorCode.InvalidRequest);
+    expect(out.message).toBe('Missing required scope: "notes.write"');
+    // The refused tool never reached the backend (add_note's only side effect).
+    expect(stub.calls.slice(before)).toEqual([]);
     await client.close();
   });
 
   it('whoami reflects the asUser sub, claims and client id', async () => {
     const client = createTestClient(manifest);
-    expect(await client.callTool('whoami')).toMatchObject({ text: 'test-user' });
-    const other = client.asUser({ sub: 'someone-else', claims: { email: 'a@b.c' } });
-    expect(await other.callTool('whoami')).toMatchObject({ text: 'someone-else' });
+    const me = await client.callTool('whoami');
+    expect(me).toMatchObject({ kind: 'result', isError: false });
+    expect(me.kind === 'result' && JSON.parse(me.text)).toEqual({
+      sub: 'test-user',
+      clientId: 'test-client',
+      claims: {},
+    });
+    const other = client.asUser({
+      sub: 'someone-else',
+      clientId: 'other-client',
+      claims: { email: 'a@b.c' },
+    });
+    const out = await other.callTool('whoami');
+    expect(out.kind === 'result' && JSON.parse(out.text)).toEqual({
+      sub: 'someone-else',
+      clientId: 'other-client',
+      claims: { email: 'a@b.c' },
+    });
     await client.close();
   });
 
@@ -225,6 +248,32 @@ describe('createFakeVerifier', () => {
     v.failWith('jwks_unavailable');
     await expect(v.verify(token)).rejects.toMatchObject({ reason: 'jwks_unavailable' });
     await expect(v.verify(token)).resolves.toMatchObject({ subject: 'u' });
+  });
+});
+
+describe('createFakeVerifier audience and issuer', () => {
+  const expected = { audience: 'https://x.test/mcp', issuer: 'https://as.test' };
+
+  it('accepts tokens for the expected audience and issuer by default', async () => {
+    const v = createFakeVerifier(expected);
+    await expect(v.verify(v.issue({ sub: 'u' }))).resolves.toMatchObject({ subject: 'u' });
+  });
+
+  it('rejects a different audience with invalid_audience', async () => {
+    const v = createFakeVerifier(expected);
+    const token = v.issue({ sub: 'u', audience: 'https://other.test/mcp' });
+    await expect(v.verify(token)).rejects.toMatchObject({ reason: 'invalid_audience' });
+  });
+
+  it('rejects a different issuer with invalid_issuer', async () => {
+    const v = createFakeVerifier(expected);
+    const token = v.issue({ sub: 'u', issuer: 'https://evil.test' });
+    await expect(v.verify(token)).rejects.toMatchObject({ reason: 'invalid_issuer' });
+  });
+
+  it('does not check audience or issuer when none is expected', async () => {
+    const v = createFakeVerifier();
+    await expect(v.verify(v.issue({ sub: 'u', audience: 'anything' }))).resolves.toBeDefined();
   });
 });
 

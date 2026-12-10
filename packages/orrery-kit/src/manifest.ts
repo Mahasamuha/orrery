@@ -35,6 +35,8 @@ export class ManifestError extends Error {
 }
 
 const SCOPE_NAME = /^[a-z][a-z0-9_.:-]*$/;
+/** setTimeout clamps delays above 2^31-1 ms to 1 ms. */
+const MAX_TIMEOUT_MS = 2_147_483_647;
 const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
 
 function isNonEmptyString(v: unknown): v is string {
@@ -129,6 +131,11 @@ function validateTool(
   if (!Array.isArray(tool.requiredScopes)) {
     problems.push(`${label}: requiredScopes must be an array`);
   } else {
+    if (tool.requiredScopes.length === 0) {
+      problems.push(
+        `${label}: requiredScopes must not be empty (a tool with no scope is open to any valid token)`,
+      );
+    }
     for (const scope of tool.requiredScopes as readonly unknown[]) {
       if (typeof scope !== 'string' || !declaredScopes.has(scope)) {
         problems.push(
@@ -140,6 +147,10 @@ function validateTool(
   const timeout: unknown = tool.timeout;
   if (timeout !== undefined && !(Number.isInteger(timeout) && (timeout as number) > 0)) {
     problems.push(`${label}: timeout must be a positive finite integer (ms)`);
+  } else if (typeof timeout === 'number' && timeout > MAX_TIMEOUT_MS) {
+    problems.push(
+      `${label}: timeout ${String(timeout)} exceeds ${String(MAX_TIMEOUT_MS)} ms (setTimeout would clamp it to 1 ms)`,
+    );
   }
   if (typeof (tool.needsCredential as unknown) !== 'boolean') {
     problems.push(`${label}: needsCredential must be a boolean`);

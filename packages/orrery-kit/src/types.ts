@@ -89,7 +89,10 @@ export interface ToolContext<B> {
   readonly trace: TraceInfo;
   /** 8-hex reference shown to the model and user; first 8 chars of trace.traceId. */
   readonly correlationId: string;
-  /** Aborts when the tool's timeout elapses. */
+  /**
+   * Aborts when the tool's timeout elapses, or when shutdown reaches the point of closing the
+   * servers (after deregistration and the drain), whichever comes first.
+   */
   readonly signal: AbortSignal;
 }
 
@@ -158,4 +161,8 @@ export interface OrreryRuntimeConfig {
   /** Modules selected by ORRERY_MODULES, in order given. */
   readonly modules: readonly ModuleRuntimeConfig[];
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
+  /** ORRERY_SHUTDOWN_DRAIN_MS: wait after deregistering so the router stops sending traffic. Default 3000. */
+  readonly shutdownDrainMs: number;
+  /** ORRERY_SHUTDOWN_TIMEOUT_MS: hard deadline for stop(). Default 30000. */
+  readonly shutdownTimeoutMs: number;
 }

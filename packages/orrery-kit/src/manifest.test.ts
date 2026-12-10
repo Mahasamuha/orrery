@@ -140,6 +140,18 @@ describe('loadManifest', () => {
       [toolWith({ requiredScopes: ['tasks.admin'] })],
       /"list_tasks".*"tasks.admin"/,
     ],
+    [
+      'empty requiredScopes',
+      TasksModule,
+      [toolWith({ requiredScopes: [] })],
+      /requiredScopes must not be empty/,
+    ],
+    [
+      'oversized timeout',
+      TasksModule,
+      [toolWith({ timeout: 2_147_483_648 })],
+      /exceeds 2147483647/,
+    ],
     ['zero timeout', TasksModule, [toolWith({ timeout: 0 })], /timeout/],
     ['fractional timeout', TasksModule, [toolWith({ timeout: 1.5 })], /timeout/],
     ['infinite timeout', TasksModule, [toolWith({ timeout: Infinity })], /timeout/],
@@ -256,7 +268,7 @@ describe('types', () => {
       readonly name: string = 'wrong';
       readonly description: string = 'x';
       readonly input = listSchema;
-      readonly requiredScopes: readonly string[] = [];
+      readonly requiredScopes: readonly string[] = ['tasks.read'];
       async execute(_input: unknown, ctx: ToolContext<OtherClient>) {
         return (await ctx.backend()).other();
       }

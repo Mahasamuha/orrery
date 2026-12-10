@@ -1,33 +1,15 @@
-import {
-  CLIENT_CAPABILITIES_META_KEY,
-  CLIENT_INFO_META_KEY,
-  PROTOCOL_VERSION_META_KEY,
-} from '@modelcontextprotocol/server';
 import type { TokenVerifier } from '@prefecthq/fastmcp-ts/server';
-import { createServer } from 'node:net';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { loadManifest } from './manifest.js';
 import { OrreryModule } from './module.js';
 import { buildModuleServer } from './server.js';
 import type { ModuleServer } from './server.js';
+import { freePort, rawRequest } from './testing/http-test-server.js';
+import { mcpHeaders, rpcBody } from './testing/rpc.js';
 import { OrreryTool } from './tool.js';
 import type { CredentialStore, LinkStateSigner, OrreryLogger, ScopeDefinition } from './types.js';
 
-const PROTOCOL_VERSION = '2026-07-28';
-
-async function freePort(): Promise<number> {
-  const srv = createServer();
-  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
-  const address = srv.address();
-  await new Promise<void>((resolve) =>
-    srv.close(() => {
-      resolve();
-    }),
-  );
-  if (address === null || typeof address === 'string') throw new Error('no port');
-  return address.port;
-}
 const SECRET = 'hunter2-super-secret';
 
 class FakeModule extends OrreryModule<{ id: string }> {
@@ -117,18 +99,6 @@ class SlowTool extends OrreryTool<z.ZodObject<Record<string, never>>, { id: stri
   }
 }
 
-class OpenTool extends OrreryTool<z.ZodObject<Record<string, never>>, { id: string }> {
-  readonly name = 'open';
-  readonly description = 'no scopes required';
-  readonly input = z.object({});
-  readonly requiredScopes: readonly string[] = [];
-  override readonly needsCredential = false;
-
-  execute(): Promise<unknown> {
-    return Promise.resolve('open');
-  }
-}
-
 function fakeLogger(): OrreryLogger {
   const logger: OrreryLogger = {
     debug: vi.fn(),
@@ -140,10 +110,10 @@ function fakeLogger(): OrreryLogger {
   return logger;
 }
 
-function build(): ModuleServer<{ id: string }> {
+function build(authOverride?: TokenVerifier): ModuleServer<{ id: string }> {
   const loaded = loadManifest({
     module: FakeModule,
-    tools: [EchoTool, WriteTool, BoomTool, BadOutputTool, LinkedTool, SlowTool, OpenTool],
+    tools: [EchoTool, WriteTool, BoomTool, BadOutputTool, LinkedTool, SlowTool],
   });
   const credentials: CredentialStore = {
     get: vi.fn(() => Promise.resolve(undefined)),
@@ -153,7 +123,7 @@ function build(): ModuleServer<{ id: string }> {
   const linkSigner: LinkStateSigner = {
     issueLinkUrl: vi.fn((sub: string) => Promise.resolve(`https://link.example/start?sub=${sub}`)),
   };
-  const auth: TokenVerifier = {
+  const auth: TokenVerifier = authOverride ?? {
     verify: () => Promise.reject(new Error('unused: fetch() is driven with authInfo')),
   };
   return buildModuleServer(loaded, {
@@ -187,26 +157,8 @@ async function rpc(
   const response = await ms.server.fetch(
     new Request('http://localhost/mcp', {
       method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-        'mcp-protocol-version': PROTOCOL_VERSION,
-        'mcp-method': method,
-        ...(typeof params['name'] === 'string' ? { 'mcp-name': params['name'] } : {}),
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method,
-        params: {
-          ...params,
-          _meta: {
-            [PROTOCOL_VERSION_META_KEY]: PROTOCOL_VERSION,
-            [CLIENT_CAPABILITIES_META_KEY]: {},
-            [CLIENT_INFO_META_KEY]: { name: 'server-test', version: '0.0.0' },
-          },
-        },
-      }),
+      headers: mcpHeaders(method, params),
+      body: rpcBody(1, method, params),
     }),
     {
       authInfo: {
@@ -231,7 +183,6 @@ describe('buildModuleServer', () => {
     const res = await rpc(ms, 'tools/list', {}, ['fake.read']);
     const names = (res.result?.['tools'] as { name: string }[]).map((t) => t.name);
     expect(names).toContain('echo');
-    expect(names).toContain('open');
     expect(names).not.toContain('write');
   });
 
@@ -302,5 +253,67 @@ describe('buildModuleServer', () => {
     } finally {
       await ms.server.close();
     }
+  });
+});
+
+describe('origin and host guards (real listener)', () => {
+  const PUBLIC_HOST = 'fake.example.test';
+  const PUBLIC_ORIGIN = 'https://fake.example.test';
+
+  const ping = (port: number, headers: Record<string, string>) =>
+    rawRequest(port, PUBLIC_HOST, {
+      method: 'POST',
+      path: '/mcp',
+      headers: {
+        ...mcpHeaders('tools/list', {}),
+        authorization: 'Bearer tok',
+        ...headers,
+      },
+      body: rpcBody(1, 'tools/list', {}),
+    });
+
+  async function withServer(run: (port: number) => Promise<void>): Promise<void> {
+    const verifier: TokenVerifier = {
+      verify: (token) =>
+        Promise.resolve({
+          token,
+          clientId: 'c',
+          scopes: ['fake.read'],
+          expiresAt: Math.floor(Date.now() / 1000) + 600,
+          claims: { sub: 'user-1' },
+        }),
+    };
+    const ms = build(verifier);
+    const port = await freePort();
+    await ms.server.run({
+      transport: 'http',
+      host: '127.0.0.1',
+      port,
+      path: '/mcp',
+      stateless: true,
+    });
+    try {
+      await run(port);
+    } finally {
+      await ms.server.close();
+    }
+  }
+
+  it('accepts the public origin and no Origin, rejects any other origin', async () => {
+    await withServer(async (port) => {
+      const allowed = await ping(port, { origin: PUBLIC_ORIGIN });
+      expect(allowed.status).toBe(200);
+      const none = await ping(port, {});
+      expect(none.status).toBe(200);
+      const evil = await ping(port, { origin: 'https://evil.example' });
+      expect(evil.status).toBe(403);
+    });
+  });
+
+  it('rejects an unexpected Host header', async () => {
+    await withServer(async (port) => {
+      const res = await ping(port, { host: 'evil.example' });
+      expect(res.status).toBe(403);
+    });
   });
 });

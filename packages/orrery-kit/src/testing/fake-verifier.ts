@@ -8,11 +8,27 @@ export interface IssueOptions {
   claims?: Record<string, unknown>;
   /** Default 3600. Zero or negative issues an already-expired token. */
   expiresInSeconds?: number;
+  /** Token `aud`. Default: the verifier's expected audience (a mismatch fails with invalid_audience). */
+  audience?: string;
+  /** Token `iss`. Default: the verifier's expected issuer (a mismatch fails with invalid_issuer). */
+  issuer?: string;
+}
+
+export interface FakeVerifierOptions {
+  /** When set, verify() rejects tokens whose audience differs, like the real verifier. */
+  audience?: string;
+  /** When set, verify() rejects tokens whose issuer differs, like the real verifier. */
+  issuer?: string;
 }
 
 /**
  * In-memory stand-in for asterism-verify's Verifier. Pass it to
  * `createAsterismAuth({ ..., verifier })` for real-HTTP auth tests.
+ *
+ * It approximates the real verifier's outcomes, not its checks. Differences:
+ * - An empty `sub` is accepted on purpose, so tests can exercise the boundary's handling of it.
+ * - No `typ`, `nbf` or `iat` checks, no array-valued `aud` handling, no `client_id` check.
+ * - Check order is signature (known token), issuer, expiry, audience; the real verifier may differ.
  */
 export interface FakeVerifier extends Verifier {
   /** Returns an opaque token that this verifier will accept until it expires or is revoked. */
@@ -27,9 +43,11 @@ export interface FakeVerifier extends Verifier {
 
 interface Issued {
   readonly principal: Principal;
+  readonly audience: string | undefined;
+  readonly issuer: string | undefined;
 }
 
-export function createFakeVerifier(): FakeVerifier {
+export function createFakeVerifier(expected: FakeVerifierOptions = {}): FakeVerifier {
   const issued = new Map<string, Issued>();
   const verifyCalls: string[] = [];
   let nextFailure: TokenValidationReason | undefined;
@@ -41,6 +59,8 @@ export function createFakeVerifier(): FakeVerifier {
       counter += 1;
       const token = `fake-token-${String(counter)}`;
       issued.set(token, {
+        audience: opts.audience ?? expected.audience,
+        issuer: opts.issuer ?? expected.issuer,
         principal: {
           subject: opts.sub,
           clientId: opts.clientId ?? 'test-client',
@@ -72,8 +92,20 @@ export function createFakeVerifier(): FakeVerifier {
           'fake verifier: unknown or revoked token',
         );
       }
+      if (expected.issuer !== undefined && entry.issuer !== expected.issuer) {
+        throw new TokenValidationError(
+          'invalid_issuer',
+          'fake verifier: token issuer does not match',
+        );
+      }
       if (entry.principal.expiresAt.getTime() <= Date.now()) {
         throw new TokenValidationError('expired', 'fake verifier: token expired');
+      }
+      if (expected.audience !== undefined && entry.audience !== expected.audience) {
+        throw new TokenValidationError(
+          'invalid_audience',
+          'fake verifier: token audience does not match this server',
+        );
       }
       const { principal } = entry;
       // Fresh copies per call, like the real verifier.

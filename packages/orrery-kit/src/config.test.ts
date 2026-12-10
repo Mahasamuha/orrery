@@ -92,6 +92,101 @@ describe('parseRuntimeConfig', () => {
     );
   });
 
+  it.each(['http://auth.example.com', 'http://10.0.0.5:8080', 'http://127.0.0.2'])(
+    'rejects non-loopback http issuer %s',
+    (issuer) => {
+      expect(problemsFor({ ...base, ORRERY_ASTERISM_ISSUER: issuer }).join('\n')).toMatch(
+        /ISSUER must use https/,
+      );
+    },
+  );
+
+  it.each(['http://localhost:9000', 'http://127.0.0.1:9000', 'http://[::1]:9000'])(
+    'allows http issuer on loopback %s',
+    (issuer) => {
+      const cfg = parseRuntimeConfig({ ...base, ORRERY_ASTERISM_ISSUER: issuer }, available);
+      expect(cfg.asterismIssuer).toBe(issuer);
+    },
+  );
+
+  it('rejects duplicate audiences', () => {
+    expect(
+      problemsFor({ ...base, ORRERY_TASKS_AUDIENCE: 'https://aud.example.com' }).join('\n'),
+    ).toMatch(
+      /ORRERY_TASKS_AUDIENCE "https:\/\/aud.example.com" is already used by module "calendar"|ORRERY_CALENDAR_AUDIENCE .* already used by module "tasks"/,
+    );
+  });
+
+  it('rejects duplicate public URL hosts', () => {
+    expect(
+      problemsFor({ ...base, ORRERY_CALENDAR_PUBLIC_URL: 'http://tasks.example.com:81' }).join(
+        '\n',
+      ),
+    ).toMatch(
+      /ORRERY_CALENDAR_PUBLIC_URL host "tasks.example.com" is already used by module "tasks"/,
+    );
+  });
+
+  it('defaults and parses shutdown timing', () => {
+    expect(parseRuntimeConfig(base, available)).toMatchObject({
+      shutdownDrainMs: 3000,
+      shutdownTimeoutMs: 30000,
+    });
+    expect(
+      parseRuntimeConfig(
+        { ...base, ORRERY_SHUTDOWN_DRAIN_MS: '0', ORRERY_SHUTDOWN_TIMEOUT_MS: '500' },
+        available,
+      ),
+    ).toMatchObject({ shutdownDrainMs: 0, shutdownTimeoutMs: 500 });
+  });
+
+  it.each(['-1', '1.5', 'abc', '1e3'])('rejects shutdown timing %s', (value) => {
+    const p = problemsFor({
+      ...base,
+      ORRERY_SHUTDOWN_DRAIN_MS: value,
+      ORRERY_SHUTDOWN_TIMEOUT_MS: value,
+    }).join('\n');
+    expect(p).toMatch(/ORRERY_SHUTDOWN_DRAIN_MS must be a non-negative integer/);
+    expect(p).toMatch(/ORRERY_SHUTDOWN_TIMEOUT_MS must be a non-negative integer/);
+  });
+
+  const DRAIN = 'ORRERY_SHUTDOWN_DRAIN_MS';
+  const TIMEOUT = 'ORRERY_SHUTDOWN_TIMEOUT_MS';
+  it.each<[string, Record<string, string>, RegExp]>([
+    [
+      'drain equals timeout',
+      { [DRAIN]: '500', [TIMEOUT]: '500' },
+      /DRAIN_MS \(500\) must be less than/,
+    ],
+    [
+      'drain exceeds timeout',
+      { [DRAIN]: '600', [TIMEOUT]: '500' },
+      /DRAIN_MS \(600\) must be less than/,
+    ],
+    ['zero timeout', { [DRAIN]: '0', [TIMEOUT]: '0' }, /TIMEOUT_MS must be greater than 0/],
+    [
+      'timeout above the setTimeout limit',
+      { [DRAIN]: '0', [TIMEOUT]: '2147483648' },
+      /TIMEOUT_MS must be greater than 0 and at most 2147483647/,
+    ],
+    [
+      'default drain above a short timeout',
+      { [TIMEOUT]: '1000' },
+      /DRAIN_MS \(3000\) must be less/,
+    ],
+  ])('rejects inconsistent shutdown timing: %s', (_label, overrides, expected) => {
+    expect(problemsFor({ ...base, ...overrides }).join('\n')).toMatch(expected);
+  });
+
+  it('accepts the largest setTimeout delay as the timeout', () => {
+    expect(
+      parseRuntimeConfig(
+        { ...base, ORRERY_SHUTDOWN_DRAIN_MS: '0', ORRERY_SHUTDOWN_TIMEOUT_MS: '2147483647' },
+        available,
+      ).shutdownTimeoutMs,
+    ).toBe(2_147_483_647);
+  });
+
   it('validates log level', () => {
     expect(problemsFor({ ...base, ORRERY_LOG_LEVEL: 'loud' }).join('\n')).toMatch(
       /ORRERY_LOG_LEVEL/,

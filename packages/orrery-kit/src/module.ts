@@ -10,7 +10,10 @@ export abstract class OrreryModule<B = unknown> {
   abstract readonly name: string;
   /** Prefix of rendered errors, e.g. `Tasks`. */
   abstract readonly displayName: string;
-  /** Published via `asterism_scopes`, e.g. `tasks.read`. */
+  /**
+   * e.g. `tasks.read`. Names are published as `scopes_supported` in the worker's resource
+   * metadata; descriptions (`asterism_scopes`) are for the edge to publish.
+   */
   abstract readonly scopes: readonly ScopeDefinition[];
   /** Optional server instructions for clients. */
   readonly instructions?: string;
@@ -20,5 +23,5 @@ export abstract class OrreryModule<B = unknown> {
   /** Module-level error mapping; return undefined for errors you don't recognise. */
   mapError?(err: unknown): OrreryError | undefined;
 
-  // Linking (startLink / completeLink / renew) is not part of Step 2; it comes with the linking work.
+  // Linking hooks (startLink / completeLink / renew) are not built yet.
 }

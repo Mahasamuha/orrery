@@ -47,12 +47,34 @@ export function errorChain(err: unknown): unknown[] {
   return chain;
 }
 
+const REDACTED = '[REDACTED]';
+const SECRET_PARAMS = 'token|access_token|api_key|apikey|key|password|secret|sig|signature';
+const SCRUBBERS: readonly [RegExp, string][] = [
+  // Scheme match is case-sensitive and length-gated so prose ("basic validation failed") survives.
+  [/\b([Bb]earer\s+)[A-Za-z0-9\-._~+/]{16,}=*/g, `$1${REDACTED}`],
+  [/\b(Basic\s+)[A-Za-z0-9+/]{8,}=*/g, `$1${REDACTED}`],
+  // Bare JWTs (header.payload.signature) outside an Authorization header.
+  [/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, REDACTED],
+  [new RegExp(`([?&](?:${SECRET_PARAMS})=)[^&#\\s"']*`, 'gi'), `$1${REDACTED}`],
+  [/(\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@?#]*:)[^\s/@?#]*@/gi, `$1${REDACTED}@`],
+];
+
+/**
+ * Best-effort removal of credentials from free text (messages, stacks) before it is logged or
+ * put on a span: Bearer/Basic tokens, secret-looking URL query params, URL userinfo passwords.
+ */
+export function scrubSecrets(text: string): string {
+  let out = text;
+  for (const [re, replacement] of SCRUBBERS) out = out.replace(re, replacement);
+  return out;
+}
+
 function serializeOne(value: unknown): SerializedError {
   if (!(value instanceof Error)) {
-    return { name: typeof value, message: safeString(value) };
+    return { name: typeof value, message: scrubSecrets(safeString(value)) };
   }
-  const out: SerializedError = { name: value.name, message: value.message };
-  if (value.stack !== undefined) out.stack = value.stack;
+  const out: SerializedError = { name: value.name, message: scrubSecrets(value.message) };
+  if (value.stack !== undefined) out.stack = scrubSecrets(value.stack);
   const props = value as unknown as Record<string, unknown>;
   if (typeof props['code'] === 'string') out.code = props['code'];
   if (typeof props['reason'] === 'string') out.reason = props['reason'];
@@ -76,7 +98,18 @@ export function logErrorChain(
 export function recordErrorChain(span: Span | undefined, err: unknown): void {
   if (span === undefined) return;
   for (const e of errorChain(err)) {
-    span.recordException(e instanceof Error ? e : safeString(e));
+    if (!(e instanceof Error)) {
+      span.recordException(scrubSecrets(safeString(e)));
+      continue;
+    }
+    const message = scrubSecrets(e.message);
+    const stack = e.stack === undefined ? undefined : scrubSecrets(e.stack);
+    // Pass the original untouched when there was nothing to scrub.
+    span.recordException(
+      message === e.message && stack === e.stack
+        ? e
+        : { name: e.name, message, ...(stack !== undefined && { stack }) },
+    );
   }
   span.setStatus({ code: SpanStatusCode.ERROR });
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
 import type { OrreryLogger } from '../types.js';
+import type { KvClient } from './kv.js';
 import {
   INITIAL_CONNECT_RETRIES,
   connectKv,
@@ -203,6 +204,45 @@ describe('connectKv', () => {
       client.get.mockRejectedValue(boom);
       const kv = await connectKv(opts, { createClient });
       await expect(kv.get('k')).rejects.toBe(boom);
+    });
+
+    it.each([
+      ['get', (kv: KvClient) => kv.get('k')],
+      ['set', (kv: KvClient) => kv.set('k', 'v')],
+      ['del', (kv: KvClient) => kv.del('k')],
+      ['ping', (kv: KvClient) => kv.ping()],
+    ] as const)('rejects %s that never settles after the default timeout', async (name, run) => {
+      vi.useFakeTimers();
+      try {
+        const { client, createClient } = setup();
+        client[name].mockReturnValue(new Promise(() => undefined));
+        const kv = await connectKv(opts, { createClient });
+        const result = expect(run(kv)).rejects.toThrow('Valkey command timed out');
+        await vi.advanceTimersByTimeAsync(1999);
+        expect(vi.getTimerCount()).toBe(1);
+        await vi.advanceTimersByTimeAsync(1);
+        await result;
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('honours commandTimeoutMs and clears the timer on success', async () => {
+      vi.useFakeTimers();
+      try {
+        const { client, createClient } = setup();
+        client.set.mockReturnValue(new Promise(() => undefined));
+        const kv = await connectKv({ ...opts, commandTimeoutMs: 50 }, { createClient });
+        const result = expect(kv.set('k', 'v')).rejects.toThrow('Valkey command timed out');
+        await vi.advanceTimersByTimeAsync(50);
+        await result;
+        client.del.mockResolvedValue(1);
+        await kv.del('k');
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('close is idempotent', async () => {

@@ -2,6 +2,11 @@
  * Outermost middleware: anything that escapes the kit's boundary (output-schema validation,
  * FastMCP internals) would reach the model as raw `err.message`. Convert it to a rendered
  * InternalError instead; log the real chain.
+ *
+ * ProtocolErrors pass through: the boundary renders any ProtocolError thrown by tool code, so one
+ * reaching here is FastMCP's own (input validation InvalidParams, rewritten by
+ * invalid-params.ts, which sits inside this middleware) and must stay a JSON-RPC error.
+ * RenderedToolError is already model-safe.
  */
 import { trace } from '@opentelemetry/api';
 import { ProtocolError } from '@modelcontextprotocol/server';
