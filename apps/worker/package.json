@@ -1,0 +1,14 @@
+{
+  "name": "@mahasamuha/orrery-worker",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@mahasamuha/orrery-kit": "workspace:*",
+    "@mahasamuha/orrery-module-tasks": "workspace:*"
+  }
+}

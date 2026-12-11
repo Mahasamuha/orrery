@@ -1,4 +1,8 @@
 {
   "files": [],
-  "references": [{ "path": "packages/orrery-kit" }]
+  "references": [
+    { "path": "packages/orrery-kit" },
+    { "path": "modules/tasks" },
+    { "path": "apps/worker" }
+  ]
 }

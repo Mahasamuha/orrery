@@ -28,7 +28,7 @@ apps/edge/          deployable: orrery-edge (ForwardAuth pre-check, RFC 9728 met
 apps/admin/         deployable: admin UI
 packages/orrery-kit @mahasamuha/orrery-kit (+ /testing subpath); private for now, to be published later
 modules/<name>/     library only: exports one defineModule manifest; no process/entrypoint code
-infra/dev/          dev Valkey + Traefik stack and run-integration.sh (Valkey integration suite)
+infra/dev/          dev Valkey + Traefik + Vikunja stack and run-integration.sh (Valkey and Vikunja integration suites)
 ```
 
 - Modules depend on `orrery-kit` only, never on each other or on `apps/*`.
@@ -54,6 +54,6 @@ pnpm format         # Prettier write; format:check in CI
 pnpm test           # vitest, all workspace projects
 ```
 
-Integration suite (Docker, real Valkey): `./infra/dev/run-integration.sh`; CI job `integration`.
+Integration suites (Docker, real Valkey and Vikunja): `./infra/dev/run-integration.sh`; CI job `integration`.
 
 New workspace packages: add a `tsconfig.json` extending `../../tsconfig.base.json`, add it to the root `tsconfig.json` references, and add a `vitest.config.ts` with `defineProject`.
