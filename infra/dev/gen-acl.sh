@@ -11,6 +11,8 @@ if [[ ! -f .env ]]; then
   echo "created .env"
 fi
 if ! grep -q '^VIKUNJA_SECRET=' .env; then
+  # Keep a last line without a trailing newline intact.
+  if [[ -s .env && -n "$(tail -c1 .env)" ]]; then echo >> .env; fi
   echo "VIKUNJA_SECRET=$(openssl rand -hex 32)" >> .env
   echo "appended VIKUNJA_SECRET to .env"
 fi

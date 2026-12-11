@@ -16,21 +16,37 @@ const DEFAULT_TOKEN_TTL_DAYS = 90;
 const MAX_TOKEN_TTL_DAYS = 365;
 const START_LINK_TIMEOUT_MS = 10_000;
 
-/** Origin plus path without trailing slashes; query and fragment are rejected. Messages never echo the value. */
-function parseBaseUrl(raw: string): string {
+/** URL.hostname keeps the brackets on IPv6 literals. Mirrors LOOPBACK in the kit's asterism-client. */
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/**
+ * Origin plus path without trailing slashes; query and fragment are rejected. https is required;
+ * http only for loopback hosts or when `allowHttp` is set. Messages never echo the value.
+ */
+function parseBaseUrl(raw: string, allowHttp: boolean): string {
   let url: URL;
   try {
     url = new URL(raw);
   } catch (cause) {
     throw new Error('ORRERY_TASKS_VIKUNJA_URL is not a valid URL', { cause });
   }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new Error('ORRERY_TASKS_VIKUNJA_URL must use http: or https:');
+  const httpAllowed = url.protocol === 'http:' && (allowHttp || LOOPBACK.has(url.hostname));
+  if (url.protocol !== 'https:' && !httpAllowed) {
+    throw new Error(
+      'ORRERY_TASKS_VIKUNJA_URL must use https: (http: only for loopback hosts, or with ORRERY_TASKS_VIKUNJA_ALLOW_HTTP=true)',
+    );
   }
   if (url.search !== '' || url.hash !== '' || raw.includes('?') || raw.includes('#')) {
     throw new Error('ORRERY_TASKS_VIKUNJA_URL must not contain a query string or fragment');
   }
   return (url.origin + url.pathname).replace(/\/+$/, '');
+}
+
+function parseAllowHttp(raw: string | undefined): boolean {
+  if (raw === undefined) return false;
+  if (raw !== 'true')
+    throw new Error('ORRERY_TASKS_VIKUNJA_ALLOW_HTTP must be exactly "true" when set');
+  return true;
 }
 
 function parseTokenTtlDays(raw: string | undefined): number {
@@ -53,28 +69,44 @@ export class TasksModule extends OrreryModule<VikunjaClient> {
     { name: 'tasks.write', description: 'Create and update your Vikunja tasks' },
   ];
   override readonly instructions =
-    'Tools act on the linked Vikunja account of the current user. Task ids are numeric Vikunja ids. Dates are ISO 8601 in UTC.';
+    'Tools act on the linked Vikunja account of the current user. Task ids are numeric Vikunja ids. Dates in results are ISO 8601 UTC (YYYY-MM-DDTHH:mm:ssZ); date inputs are ISO 8601 with Z or an offset.';
 
   #linkSettings: VikunjaLinkSettings | undefined;
 
   /**
-   * Invalid values throw: the kit's configureModule turns a throw into a config problem, reported
-   * together with the `require` problems. A missing URL or provider is recorded by `require` only.
+   * Invalid values throw one Error listing every problem, which the kit's configureModule turns
+   * into a config problem next to the `require` problems. A missing URL or provider is recorded
+   * by `require` only.
    */
   override configure(settings: ModuleSettings): void {
     const rawUrl = settings.require('VIKUNJA_URL');
     const provider = settings.require('VIKUNJA_OIDC_PROVIDER');
     const claim = settings.get('IDENTITY_CLAIM');
     const linkKey = settings.get('IDENTITY_LINK_KEY');
+    const problems: string[] = [];
+    const attempt = <T>(fn: () => T, fallback: T): T => {
+      try {
+        return fn();
+      } catch (err) {
+        problems.push(err instanceof Error ? err.message : String(err));
+        return fallback;
+      }
+    };
 
     if ((claim === undefined) !== (linkKey === undefined)) {
-      throw new Error(
+      problems.push(
         'ORRERY_TASKS_IDENTITY_CLAIM and ORRERY_TASKS_IDENTITY_LINK_KEY must be set together',
       );
     }
-    const tokenTtlDays = parseTokenTtlDays(settings.get('TOKEN_TTL_DAYS'));
+    const tokenTtlDays = attempt(
+      () => parseTokenTtlDays(settings.get('TOKEN_TTL_DAYS')),
+      DEFAULT_TOKEN_TTL_DAYS,
+    );
+    const allowHttp = attempt(() => parseAllowHttp(settings.get('VIKUNJA_ALLOW_HTTP')), false);
     // require() returned '' for a missing URL and already recorded the problem; skip parsing.
-    const baseUrl = rawUrl === '' ? '' : parseBaseUrl(rawUrl);
+    const baseUrl = rawUrl === '' ? '' : attempt(() => parseBaseUrl(rawUrl, allowHttp), '');
+
+    if (problems.length > 0) throw new Error(problems.join('; '));
 
     this.#linkSettings = {
       baseUrl,
@@ -97,7 +129,7 @@ export class TasksModule extends OrreryModule<VikunjaClient> {
     const redirect = await buildAuthorizeRedirect(this.#settings, {
       callbackUrl: ctx.callbackUrl,
       state: ctx.state,
-      signal: AbortSignal.timeout(START_LINK_TIMEOUT_MS),
+      signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(START_LINK_TIMEOUT_MS)]),
     });
     return { redirect };
   }

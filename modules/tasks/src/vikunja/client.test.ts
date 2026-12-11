@@ -108,23 +108,17 @@ describe('VikunjaClient requests', () => {
     expect(JSON.parse(c.init.body as string)).toEqual({ id: 9, title: 'y', unknown: 1 });
   });
 
-  it('getUser, logout and deleteToken use the expected methods and paths', async () => {
+  it('getUser and logout use the expected methods and paths', async () => {
     const { client, call } = setup(
       json({ id: 1, username: 'u', email: 'a@b.c' }),
       new Response('{}', { status: 200 }),
-      new Response(null, { status: 200 }),
     );
     await client.getUser(signal);
     await client.logout(signal);
-    await client.deleteToken(12, signal);
     expect([call(0).init.method, new URL(call(0).url).pathname]).toEqual(['GET', '/api/v1/user']);
     expect([call(1).init.method, new URL(call(1).url).pathname]).toEqual([
       'POST',
       '/api/v1/user/logout',
-    ]);
-    expect([call(2).init.method, new URL(call(2).url).pathname]).toEqual([
-      'DELETE',
-      '/api/v1/tokens/12',
     ]);
   });
 
@@ -164,6 +158,42 @@ describe('VikunjaClient requests', () => {
   );
 });
 
+describe('redirects', () => {
+  it('every request type sets redirect: error', async () => {
+    const { client, call } = setup(
+      json({ id: 1 }),
+      json({ id: 1, token: 't' }),
+      new Response(null, { status: 200 }),
+    );
+    await client.getTask(1, signal);
+    await client.createToken({ title: 't', permissions: {}, expiresAt: new Date() }, signal);
+    await client.logout(signal);
+    for (let i = 0; i < 3; i++) expect(call(i).init.redirect).toBe('error');
+
+    const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(json({ token: 'j' })));
+    await getVikunjaInfo(BASE, signal, fetchMock);
+    await exchangeOidcCode(BASE, 'p', { code: 'c', redirectUrl: 'r' }, signal, fetchMock);
+    for (const [, init] of fetchMock.mock.calls) expect(init!.redirect).toBe('error');
+  });
+
+  it('a rejected redirect surfaces as an error without token or query', async () => {
+    const redirectError = new TypeError('fetch failed', {
+      cause: new Error('unexpected redirect'),
+    });
+    const client = new VikunjaClient({
+      baseUrl: BASE,
+      token: TOKEN,
+      fetch: () => Promise.reject(redirectError),
+    });
+    const e = (await client
+      .listTasks({ search: 'private-search' }, signal)
+      .catch((x: unknown) => x)) as Error;
+    expect(e).toBeInstanceOf(TypeError);
+    expect(`${e.message} ${e.stack ?? ''}`).not.toContain(TOKEN);
+    expect(e.message).not.toContain('private-search');
+  });
+});
+
 describe('pagination', () => {
   it('listProjects follows x-pagination-total-pages', async () => {
     const { client, fetchMock, call } = setup(
@@ -174,6 +204,7 @@ describe('pagination', () => {
     expect(projects.map((p) => p.id)).toEqual([1, 2]);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(new URL(call(0).url).searchParams.get('page')).toBe('1');
+    expect(new URL(call(0).url).searchParams.get('per_page')).toBe('50');
     expect(new URL(call(1).url).searchParams.get('page')).toBe('2');
     expect(new URL(call(1).url).searchParams.get('is_archived')).toBe('true');
     expect(new URL(call(1).url).searchParams.get('per_page')).toBe('50');
@@ -184,6 +215,14 @@ describe('pagination', () => {
     await client.listProjects({}, signal);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(new URL(call().url).searchParams.get('is_archived')).toBe('false');
+  });
+
+  it('a malformed total-pages header stops after one fetch', async () => {
+    const { client, fetchMock } = setup(
+      json([{ id: 1 }], { headers: { 'x-pagination-total-pages': 'abc' } }),
+    );
+    await client.listProjects({}, signal);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('is bounded to 20 pages', async () => {
@@ -237,6 +276,27 @@ describe('errors', () => {
     expect(e.retryAfterSeconds).toBe(17);
   });
 
+  describe('Retry-After HTTP-date', () => {
+    const retryAfter = async (value: string) => {
+      const { client } = setup(json({}, { status: 429, headers: { 'retry-after': value } }));
+      const e = (await client.getUser(signal).catch((x: unknown) => x)) as VikunjaApiError;
+      return e.retryAfterSeconds;
+    };
+
+    it('converts a future date, clamps a past one, ignores garbage', async () => {
+      vi.useFakeTimers();
+      try {
+        const now = new Date('2026-12-11T12:00:00.000Z');
+        vi.setSystemTime(now);
+        expect(await retryAfter(new Date(now.getTime() + 30_000).toUTCString())).toBe(30);
+        expect(await retryAfter(new Date(now.getTime() - 60_000).toUTCString())).toBe(0);
+        expect(await retryAfter('soon-ish')).toBeUndefined();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
   it('never leaks the token or query string in error messages', async () => {
     const { client } = setup(json({ code: 1, message: 'nope' }, { status: 401 }));
     const e = (await client
@@ -261,6 +321,48 @@ describe('errors', () => {
     const big = 'x'.repeat(2 * 1024 * 1024 + 1);
     const { client } = setup(new Response(big, { status: 200 }));
     await expect(client.getUser(signal)).rejects.toThrow(/exceeded/);
+  });
+
+  describe('body size cap', () => {
+    const MAX = 2 * 1024 * 1024;
+    /** A valid JSON object padded to exactly `size` bytes. */
+    const jsonOfSize = (size: number) => {
+      const overhead = JSON.stringify({ pad: '' }).length;
+      return JSON.stringify({ pad: 'x'.repeat(size - overhead) });
+    };
+
+    it('accepts a body of exactly MAX_BODY_BYTES', async () => {
+      const text = jsonOfSize(MAX);
+      expect(text.length).toBe(MAX);
+      const { client } = setup(new Response(text, { status: 200 }));
+      await expect(client.getUser(signal)).resolves.toHaveProperty('pad');
+    });
+
+    it('rejects a body of MAX_BODY_BYTES + 1', async () => {
+      const { client } = setup(new Response(jsonOfSize(MAX + 1), { status: 200 }));
+      await expect(client.getUser(signal)).rejects.toThrow(/exceeded/);
+    });
+
+    it('reassembles a body delivered as several chunks', async () => {
+      const enc = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const part of ['{"id"', ':7,"user', 'name":"p"}'])
+            controller.enqueue(enc.encode(part));
+          controller.close();
+        },
+      });
+      const { client } = setup(new Response(stream, { status: 200 }));
+      await expect(client.getUser(signal)).resolves.toEqual({ id: 7, username: 'p' });
+    });
+
+    it('an oversized error body still rejects as VikunjaApiError with its status', async () => {
+      const { client } = setup(new Response('x'.repeat(MAX + 1), { status: 500 }));
+      const e = (await client.getUser(signal).catch((x: unknown) => x)) as VikunjaApiError;
+      expect(e).toBeInstanceOf(VikunjaApiError);
+      expect(e.status).toBe(500);
+      expect(e.vikunjaMessage).toBeUndefined();
+    });
   });
 
   it('propagates network errors unchanged', async () => {

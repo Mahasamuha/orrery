@@ -18,7 +18,10 @@ export interface VikunjaClientOptions {
   fetch?: typeof fetch;
 }
 
-/** Non-2xx response from Vikunja. Never carries tokens, query strings or response bodies. */
+/**
+ * Non-2xx response from Vikunja. Never carries tokens, query strings or the raw response body.
+ * `vikunjaMessage` is only the parsed `message` field of the body and must never be forwarded to the model.
+ */
 export class VikunjaApiError extends BackendHttpError {
   readonly vikunjaCode?: number;
   readonly vikunjaMessage?: string;
@@ -144,7 +147,7 @@ async function send(
 ): Promise<RawResponse> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (spec.token !== undefined) headers['Authorization'] = `Bearer ${spec.token}`;
-  const init: RequestInit = { method: spec.method, headers, signal };
+  const init: RequestInit = { method: spec.method, headers, signal, redirect: 'error' };
   if (spec.body !== undefined) {
     headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(spec.body);
@@ -356,18 +359,6 @@ export class VikunjaClient {
       typeof t['id'] === 'number' && typeof t['title'] === 'string'
         ? [{ id: t['id'], title: t['title'] }]
         : [],
-    );
-  }
-
-  async deleteToken(id: number, signal: AbortSignal): Promise<void> {
-    await this.#call(
-      {
-        method: 'DELETE',
-        template: '/tokens/{id}',
-        path: `/tokens/${String(assertId('id', id))}`,
-        expectJson: false,
-      },
-      signal,
     );
   }
 

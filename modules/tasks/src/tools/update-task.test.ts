@@ -52,13 +52,8 @@ describe('update_task execute', () => {
     ];
     expect(id).toBe(7);
     expect(sig).toBe(signal);
-    expect(body).toEqual({ ...current, title: 'New', priority: 4 });
-    // Unspecified fields are preserved verbatim.
-    expect(body['labels']).toEqual(current.labels);
-    expect(body['repeat_after']).toBe(3600);
-    expect(body['percent_done']).toBe(0.5);
-    expect(body['custom_unknown_field']).toEqual({ nested: [1, 2] });
-    expect(body['description']).toBe('<p>hi</p>');
+    // The whole task is sent back as read (created_by, reactions, fractional timestamps, ...).
+    expect(body).toEqual({ ...rawTask(), title: 'New', priority: 4 });
     expect(out.task.priority).toBe(4);
   });
 
@@ -116,10 +111,5 @@ describe('update_task execute', () => {
     expect(err).toBeInstanceOf(NotFoundError);
     expect((err as NotFoundError).what).toBe('task 7');
     expect(backend.calls.map((c) => c.method)).toEqual(['getTask']);
-  });
-
-  it('mapError: 404 -> NotFoundError, others -> undefined', () => {
-    expect(tool.mapError(new VikunjaApiError(404, 'x'))).toBeInstanceOf(NotFoundError);
-    expect(tool.mapError(new Error('x'))).toBeUndefined();
   });
 });

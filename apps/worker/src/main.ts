@@ -6,6 +6,7 @@ import { available } from './modules.js';
 try {
   await startOrrery({ available });
 } catch (err) {
-  console.error(err instanceof Error ? err.message : String(err));
+  // The whole error, cause chain included (ConfigError carries the original configure throw).
+  console.error(err);
   process.exitCode = 1;
 }

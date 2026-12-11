@@ -11,7 +11,7 @@ export class ListProjectsTool extends OrreryTool<typeof input, VikunjaClient> {
   readonly name = 'list_projects';
   override readonly title = 'List projects';
   readonly description =
-    'Lists the Vikunja projects the user can access, with their numeric ids. Use the id as project_id in other tools.';
+    'Lists the Vikunja projects the user can access, with their numeric ids. Use the id as project_id in other tools. Archived projects are excluded unless include_archived is true. At most 1000 projects are returned (the client stops after 20 pages of 50).';
   readonly input = input;
   override readonly annotations = { readOnlyHint: true, idempotentHint: true } as const;
   readonly requiredScopes = ['tasks.read'] as const;
@@ -22,17 +22,20 @@ export class ListProjectsTool extends OrreryTool<typeof input, VikunjaClient> {
       { includeArchived: args.include_archived === true },
       ctx.signal,
     );
+    // Skip pseudo-projects (Favorites is -1, saved filters are <= -2): no other tool accepts them.
     return {
-      projects: projects.map((p) => ({
-        id: p.id,
-        title: p.title,
-        description: p.description === undefined || p.description === '' ? null : p.description,
-        parent_project_id:
-          p.parent_project_id === undefined || p.parent_project_id === 0
-            ? null
-            : p.parent_project_id,
-        is_archived: p.is_archived === true,
-      })),
+      projects: projects
+        .filter((p) => p.id > 0)
+        .map((p) => ({
+          id: p.id,
+          title: p.title,
+          description: p.description === undefined || p.description === '' ? null : p.description,
+          parent_project_id:
+            p.parent_project_id === undefined || p.parent_project_id === 0
+              ? null
+              : p.parent_project_id,
+          is_archived: p.is_archived === true,
+        })),
     };
   }
 }

@@ -15,26 +15,47 @@ export function makeCtx(impl: Partial<VikunjaClient>): {
   return { ctx, backend, signal };
 }
 
+/** A task as Vikunja v2.8.0 returns it (live PUT /projects/{id}/tasks sample), with a few non-default values. */
 export function rawTask(over: Partial<VikunjaTask> = {}): VikunjaTask {
   return {
-    id: 7,
-    title: 'Write tests',
+    assignees: [],
+    attachments: null,
+    bucket_id: 0,
+    cover_image_attachment_id: 0,
+    created: '2026-01-01T00:00:00.495912671Z',
+    created_by: {
+      created: '2026-01-01T00:00:00Z',
+      id: 1,
+      name: '',
+      updated: '2026-01-01T00:00:00Z',
+      username: 'it1',
+    },
     description: '<p>hi</p>',
     done: false,
     done_at: '0001-01-01T00:00:00Z',
     due_date: '0001-01-01T00:00:00Z',
-    priority: 2,
-    project_id: 3,
+    end_date: '0001-01-01T00:00:00Z',
+    hex_color: '',
+    id: 7,
     identifier: '#7',
-    percent_done: 0.5,
-    repeat_after: 3600,
+    index: 7,
+    is_favorite: false,
     labels: [
       { id: 1, title: 'home', hex_color: 'ff0000' },
       { id: 2, title: 'urgent' },
     ],
-    created: '2026-01-01T00:00:00Z',
-    updated: '2026-01-02T00:00:00Z',
-    custom_unknown_field: { nested: [1, 2] },
+    percent_done: 0.5,
+    position: 0,
+    priority: 2,
+    project_id: 3,
+    reactions: null,
+    related_tasks: null,
+    reminders: null,
+    repeat_after: 3600,
+    repeat_mode: 0,
+    start_date: '0001-01-01T00:00:00Z',
+    title: 'Write tests',
+    updated: '2026-01-02T00:00:00.495914711Z',
     ...over,
   };
 }

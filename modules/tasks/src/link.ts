@@ -7,25 +7,32 @@ import {
 } from './vikunja/client.js';
 import type { VikunjaUser } from './vikunja/types.js';
 
+/**
+ * Title of every minted token. Old tokens are not deleted on re-link: an API token can't manage
+ * tokens, and the login session is gone by the time the kit could revoke. They expire after the
+ * TTL (design.md, Per backend → Vikunja → Old tokens, 2026-12-11).
+ */
 export const TOKEN_TITLE = 'Orrery Tasks';
 
 /**
  * Least privilege for the tools. Group and permission names follow Vikunja v2.8.0
  * pkg/models/api_routes.go (getRouteGroupName + getRouteDetail): the group is the route path
  * without params, the permission is derived from method and trailing param.
- *  - projects.read_all  GET /projects          projects.read_one  GET /projects/:project
+ *  - projects.read_all  GET /projects
  *  - tasks.read_all     GET /tasks and GET /projects/:project/tasks (group "projects_tasks" is folded into "tasks")
  *  - tasks.read_one     GET /tasks/:projecttask
  *  - tasks.create       PUT /projects/:project/tasks (v1: PUT = create)
  *  - tasks.update       POST /tasks/:projecttask     (v1: POST = update)
  */
 export const TOKEN_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
-  projects: ['read_all', 'read_one'],
+  projects: ['read_all'],
   tasks: ['read_all', 'read_one', 'create', 'update'],
 };
 
 const DEFAULT_SCOPE = 'openid email profile';
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** Logout runs after the flow, often after its signal aborted, so it gets its own deadline. */
+const LOGOUT_TIMEOUT_MS = 5_000;
 /** Vikunja error code ErrCodeInvalidTOTPPasscode (pkg/user/error.go); returned with 412 by the OIDC callback. */
 const TOTP_REQUIRED_CODE = 1017;
 
@@ -222,8 +229,6 @@ export async function mintFromSession(
       signal,
     );
 
-    await deleteStaleTokens(session, created.id, log, signal);
-
     return {
       secret: created.token,
       expiresAt,
@@ -231,33 +236,9 @@ export async function mintFromSession(
     };
   } finally {
     try {
-      await session.logout(signal);
+      await session.logout(AbortSignal.timeout(LOGOUT_TIMEOUT_MS));
     } catch (err) {
       log.warn({ err }, 'vikunja session logout failed');
-    }
-  }
-}
-
-/** Best effort: removes earlier Orrery tokens so relinking does not accumulate them. */
-async function deleteStaleTokens(
-  session: VikunjaClient,
-  keepId: number,
-  log: OrreryLogger,
-  signal: AbortSignal,
-): Promise<void> {
-  let tokens: { id: number; title: string }[];
-  try {
-    tokens = await session.listTokens(signal);
-  } catch (err) {
-    log.warn({ err }, 'vikunja token listing failed; stale tokens not cleaned up');
-    return;
-  }
-  for (const t of tokens) {
-    if (t.id === keepId || t.title !== TOKEN_TITLE) continue;
-    try {
-      await session.deleteToken(t.id, signal);
-    } catch (err) {
-      log.warn({ err, tokenId: t.id }, 'vikunja stale token deletion failed');
     }
   }
 }

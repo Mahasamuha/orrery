@@ -10,7 +10,13 @@ const input = z.object({
   search: z.string().min(1).max(200).optional().describe('Text to search for in tasks.'),
   due_before: isoDatetime.optional().describe('ISO 8601 datetime; tasks due before this instant.'),
   due_after: isoDatetime.optional().describe('ISO 8601 datetime; tasks due after this instant.'),
-  limit: z.number().int().min(1).max(50).default(50).describe('Maximum tasks to return (1-50).'),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(50)
+    .default(50)
+    .describe('Maximum tasks to return (1-50). Default 50.'),
 });
 
 type Input = z.output<typeof input>;
@@ -35,7 +41,7 @@ export class ListTasksTool extends OrreryTool<typeof input, VikunjaClient> {
   readonly name = 'list_tasks';
   override readonly title = 'List tasks';
   readonly description =
-    'Lists tasks, sorted by due date then id, optionally filtered by project, done state, text search and due-date range (ISO 8601 datetimes). Returns at most `limit` tasks (max 50); `truncated` is true when more may exist. Task descriptions are HTML.';
+    'Lists tasks, sorted by due date then id, optionally filtered by project, done state, text search and due-date range (ISO 8601 datetimes). Tasks without a due date sort last. Returns at most `limit` tasks (default 50, max 50); `truncated` is true when more may exist. Task descriptions are HTML.';
   readonly input = input;
   override readonly annotations = { readOnlyHint: true, idempotentHint: true } as const;
   readonly requiredScopes = ['tasks.read'] as const;

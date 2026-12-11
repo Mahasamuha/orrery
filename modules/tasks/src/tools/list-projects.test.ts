@@ -36,6 +36,20 @@ describe('list_projects', () => {
     ]);
   });
 
+  it('drops pseudo-projects (Favorites -1, saved filters <= -2)', async () => {
+    const { ctx } = makeCtx({
+      listProjects: () =>
+        Promise.resolve([
+          { id: -1, title: 'Favorites' },
+          { id: -2, title: 'Saved filter' },
+          { id: 0, title: 'Zero' },
+          { id: 4, title: 'Real' },
+        ]),
+    });
+    const out = await tool.execute({}, ctx);
+    expect(out.projects.map((p) => p.id)).toEqual([4]);
+  });
+
   it('defaults includeArchived to false', async () => {
     const { ctx, backend } = makeCtx({ listProjects: () => Promise.resolve([]) });
     await tool.execute({}, ctx);

@@ -1,7 +1,7 @@
 import { OrreryTool } from '@mahasamuha/orrery-kit';
 import { z } from 'zod';
 import type { VikunjaClient } from '../vikunja/client.js';
-import { notFoundMapper, projectTask, taskId, withNotFound } from './shared.js';
+import { projectTask, taskId, withNotFound } from './shared.js';
 import type { TasksToolContext } from './shared.js';
 
 const input = z.object({ id: taskId.describe('Numeric Vikunja task id (not the #identifier).') });
@@ -22,7 +22,4 @@ export class GetTaskTool extends OrreryTool<typeof input, VikunjaClient> {
     );
     return { task: projectTask(task) };
   }
-
-  /** mapError cannot see the input, so the id-bearing 404 is raised in execute; this is the fallback. */
-  override mapError = notFoundMapper('task');
 }

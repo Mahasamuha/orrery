@@ -39,6 +39,27 @@ describe('get_task', () => {
     });
   });
 
+  it('normalises output timestamps to UTC and nulls unparseable ones', async () => {
+    const { ctx } = makeCtx({
+      getTask: () =>
+        Promise.resolve(
+          rawTask({
+            due_date: '2026-05-01T10:00:00+02:00',
+            done_at: 'garbage',
+            created: '2026-12-11T04:44:09.495912671Z',
+            updated: '0001-01-01T00:00:00+01:00',
+          }),
+        ),
+    });
+    const { task } = await tool.execute({ id: 7 }, ctx);
+    expect(task).toMatchObject({
+      due_date: '2026-05-01T08:00:00Z',
+      done_at: null,
+      created: '2026-12-11T04:44:09Z',
+      updated: null,
+    });
+  });
+
   it('keeps real dates and handles null labels', async () => {
     const { ctx } = makeCtx({
       getTask: () =>
@@ -60,11 +81,5 @@ describe('get_task', () => {
     const boom = new VikunjaApiError(500, 'boom');
     const { ctx } = makeCtx({ getTask: () => Promise.reject(boom) });
     await expect(tool.execute({ id: 1 }, ctx)).rejects.toBe(boom);
-  });
-
-  it('mapError: 404 -> NotFoundError, others -> undefined', () => {
-    expect(tool.mapError(notFound)).toBeInstanceOf(NotFoundError);
-    expect(tool.mapError(new VikunjaApiError(500, 'x'))).toBeUndefined();
-    expect(tool.mapError(new Error('x'))).toBeUndefined();
   });
 });

@@ -1,4 +1,4 @@
-import { NotFoundError, type OrreryError, type ToolContext } from '@mahasamuha/orrery-kit';
+import { NotFoundError, type ToolContext } from '@mahasamuha/orrery-kit';
 import { z } from 'zod';
 import { VikunjaApiError, type VikunjaClient } from '../vikunja/client.js';
 import type { VikunjaTask, VikunjaTaskWrite } from '../vikunja/types.js';
@@ -18,10 +18,14 @@ export function normaliseDatetime(value: string): string {
   return new Date(value).toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
 
+/** Output timestamps: UTC second precision; Vikunja's zero time, empty and unparseable values become null. */
 function nullableTime(value: string | null | undefined): string | null {
   if (value === undefined || value === null || value === '') return null;
-  if (value.startsWith('0001-01-01')) return null;
-  return value;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  // Go's zero time; with a non-UTC server zone it can arrive as e.g. 0001-01-01T00:00:00+01:00.
+  if (date.getUTCFullYear() <= new Date(ZERO_TIME).getUTCFullYear()) return null;
+  return normaliseDatetime(value);
 }
 
 function nullableString(value: string | undefined): string | null {
@@ -43,7 +47,7 @@ export interface TaskProjection {
   updated: string | null;
 }
 
-/** The model-facing shape of a task. Descriptions are passed through as Vikunja stores them (HTML). */
+/** The model-facing shape of a task. Timestamps are UTC; descriptions are passed through as Vikunja stores them (HTML). */
 export function projectTask(task: VikunjaTask): TaskProjection {
   return {
     id: task.id,
@@ -61,13 +65,8 @@ export function projectTask(task: VikunjaTask): TaskProjection {
   };
 }
 
-export function isNotFound(err: unknown): err is VikunjaApiError {
+function isNotFound(err: unknown): err is VikunjaApiError {
   return err instanceof VikunjaApiError && err.status === 404;
-}
-
-/** Maps a Vikunja 404 to a NotFoundError naming `what`; other errors are untouched (returns undefined). */
-export function notFoundMapper(what: string): (err: unknown) => OrreryError | undefined {
-  return (err) => (isNotFound(err) ? new NotFoundError({ what, cause: err }) : undefined);
 }
 
 /** Runs `fn`, rethrowing a Vikunja 404 as a NotFoundError that names `what`. */

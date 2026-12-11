@@ -44,8 +44,6 @@ function json(body: unknown, status = 200): Response {
 interface Overrides {
   user?: Response;
   createToken?: Response;
-  tokens?: Response;
-  deleteToken?: (id: string) => Response;
   logout?: Response;
   callback?: Response;
 }
@@ -54,25 +52,17 @@ interface Overrides {
 function routeFetch(o: Overrides = {}) {
   const calls: string[] = [];
   const bodies: unknown[] = [];
+  const signalStates: { key: string; aborted: boolean | undefined }[] = [];
   const fetchMock = vi.fn<typeof fetch>((input, init) => {
     const url = new URL(urlOf(input));
     const key = `${init?.method ?? 'GET'} ${url.pathname.replace('/api/v1', '')}`;
     calls.push(key);
+    signalStates.push({ key, aborted: init?.signal?.aborted });
     if (typeof init?.body === 'string') bodies.push(JSON.parse(init.body));
     let res: Response;
     if (key === 'GET /user') res = o.user ?? linkTo(`https://auth.example/if/user/?uid=${UID}`);
     else if (key === 'PUT /tokens')
       res = o.createToken ?? json({ id: 100, title: TOKEN_TITLE, token: NEW_TOKEN });
-    else if (key === 'GET /tokens')
-      res =
-        o.tokens ??
-        json([
-          { id: 100, title: TOKEN_TITLE },
-          { id: 50, title: TOKEN_TITLE },
-          { id: 51, title: 'Other app' },
-        ]);
-    else if (key.startsWith('DELETE /tokens/'))
-      res = (o.deleteToken ?? (() => new Response(null, { status: 200 })))(key.split('/').pop()!);
     else if (key === 'POST /user/logout') res = o.logout ?? new Response('{}', { status: 200 });
     else if (key === 'POST /auth/openid/authentik/callback')
       res = o.callback ?? json({ token: JWT });
@@ -95,7 +85,7 @@ function routeFetch(o: Overrides = {}) {
     else throw new Error(`unexpected request ${key}`);
     return Promise.resolve(res);
   });
-  return { fetchMock, calls, bodies };
+  return { fetchMock, calls, bodies, signalStates };
 }
 
 function secretsAbsent(dump: string): void {
@@ -107,7 +97,7 @@ function secretsAbsent(dump: string): void {
 describe('TOKEN_PERMISSIONS', () => {
   it('requests only what the tools need', () => {
     expect(TOKEN_PERMISSIONS).toEqual({
-      projects: ['read_all', 'read_one'],
+      projects: ['read_all'],
       tasks: ['read_all', 'read_one', 'create', 'update'],
     });
   });
@@ -115,6 +105,15 @@ describe('TOKEN_PERMISSIONS', () => {
 
 describe('buildAuthorizeRedirect', () => {
   const args = { callbackUrl: 'https://orrery.example/cb', state: 'st-1', signal };
+
+  it('rejects when /info reports OIDC disabled with null providers', async () => {
+    const fetchMock = vi.fn<typeof fetch>(() =>
+      Promise.resolve(json({ auth: { openid_connect: { enabled: false, providers: null } } })),
+    );
+    await expect(buildAuthorizeRedirect(settings, args, fetchMock)).rejects.toThrow(
+      /no OpenID provider/,
+    );
+  });
 
   it('builds the authorize URL preserving the existing query', async () => {
     const { fetchMock } = routeFetch();
@@ -243,7 +242,7 @@ describe('mintFromSession', () => {
     expect(bodies[0]).toEqual({
       title: TOKEN_TITLE,
       permissions: {
-        projects: ['read_all', 'read_one'],
+        projects: ['read_all'],
         tasks: ['read_all', 'read_one', 'create', 'update'],
       },
       expires_at: '2027-01-09T00:00:00.000Z',
@@ -320,6 +319,28 @@ describe('mintFromSession', () => {
     expect(calls).toEqual(['GET /user', 'PUT /tokens', 'POST /user/logout']);
   });
 
+  it('logs out with its own signal even when the flow signal is already aborted', async () => {
+    const flow = new AbortController();
+    flow.abort(new Error('flow timed out'));
+    const r = routeFetch();
+    await mintFromSession(
+      settings,
+      {
+        jwt: JWT,
+        claims: {},
+        log: createCapturingLogger().logger,
+        signal: flow.signal,
+        now: () => NOW,
+      },
+      r.fetchMock,
+    );
+    const logoutIdx = r.calls.indexOf('POST /user/logout');
+    expect(logoutIdx).toBeGreaterThanOrEqual(0);
+    const init = r.fetchMock.mock.calls[logoutIdx]![1]!;
+    expect(init.signal).not.toBe(flow.signal);
+    expect(r.signalStates[logoutIdx]!.aborted).toBe(false);
+  });
+
   it('a logout failure is logged and does not mask the original error', async () => {
     const { promise, log } = run({
       createToken: json({ code: 1, message: 'x' }, 500),
@@ -335,28 +356,10 @@ describe('mintFromSession', () => {
     expect(log.entries.some((e) => e.level === 'warn')).toBe(true);
   });
 
-  it('deletes other same-title tokens only', async () => {
+  it('mints without listing or deleting other tokens', async () => {
     const { promise, calls } = run({});
     await promise;
-    const deletes = calls.filter((c) => c.startsWith('DELETE'));
-    expect(deletes).toEqual(['DELETE /tokens/50']);
-  });
-
-  it('logs delete failures at warn with the token id and does not throw', async () => {
-    const { promise, log } = run({
-      deleteToken: () => json({ code: 1, message: 'x' }, 500),
-    });
-    await expect(promise).resolves.toMatchObject({ secret: NEW_TOKEN });
-    const warn = log.entries.find((e) => e.level === 'warn' && e.fields['tokenId'] === 50);
-    expect(warn).toBeDefined();
-    secretsAbsent(log.dump());
-  });
-
-  it('a listing failure is logged and does not fail the link', async () => {
-    const { promise, log, calls } = run({ tokens: json({ code: 1, message: 'x' }, 500) });
-    await expect(promise).resolves.toMatchObject({ secret: NEW_TOKEN });
-    expect(calls.some((c) => c.startsWith('DELETE'))).toBe(false);
-    expect(log.entries.some((e) => e.level === 'warn')).toBe(true);
+    expect(calls).toEqual(['GET /user', 'PUT /tokens', 'POST /user/logout']);
   });
 
   it('never logs secrets across the success path', async () => {

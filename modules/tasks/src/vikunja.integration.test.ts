@@ -154,9 +154,9 @@ describe.skipIf(!process.env['ORRERY_IT_VIKUNJA_URL'])('Vikunja integration', ()
       expect(credential.metadata).toMatchObject({ tokenId: expect.any(Number) as number });
     });
 
-    it('deletes stale Orrery tokens and keeps unrelated ones', async () => {
+    it('leaves existing tokens in place and adds one', async () => {
       const titles = await tokenTitles();
-      expect(titles.filter((t) => t === TOKEN_TITLE)).toHaveLength(1);
+      expect(titles.filter((t) => t === TOKEN_TITLE)).toHaveLength(2);
       expect(titles).toContain('Other');
     });
 

@@ -69,9 +69,4 @@ describe('create_task execute', () => {
     expect((err as NotFoundError).what).toBe('project 9');
     expect((err as NotFoundError).cause).toBe(cause);
   });
-
-  it('mapError: 404 -> NotFoundError, others -> undefined', () => {
-    expect(tool.mapError(new VikunjaApiError(404, 'x'))).toBeInstanceOf(NotFoundError);
-    expect(tool.mapError(new VikunjaApiError(400, 'x'))).toBeUndefined();
-  });
 });

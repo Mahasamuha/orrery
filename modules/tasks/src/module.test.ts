@@ -1,8 +1,15 @@
-import { InvalidRequestError, createModuleSettings, renderError } from '@mahasamuha/orrery-kit';
-import { createCapturingLogger } from '@mahasamuha/orrery-kit/testing';
+import {
+  ConfigError,
+  InvalidRequestError,
+  createModuleSettings,
+  defineModule,
+  renderError,
+} from '@mahasamuha/orrery-kit';
+import { createCapturingLogger, createTestClient } from '@mahasamuha/orrery-kit/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { VikunjaIdentityMismatchError } from './link.js';
 import { TasksModule } from './module.js';
+import { tools } from './tools/index.js';
 import { VikunjaApiError, VikunjaClient } from './vikunja/client.js';
 
 const BASE = {
@@ -10,24 +17,32 @@ const BASE = {
   VIKUNJA_OIDC_PROVIDER: 'authentik',
 };
 
-/** Mirrors what start.ts does: problems from `require`, plus one for a throw from `configure`. */
-function configure(env: Record<string, string>, module = new TasksModule()) {
-  const { settings, problems } = createModuleSettings('tasks', (v) =>
-    v.startsWith('ORRERY_TASKS_') ? env[v.slice('ORRERY_TASKS_'.length)] : undefined,
-  );
-  try {
-    module.configure(settings);
-  } catch (err) {
-    problems.push(err instanceof Error ? err.message : String(err));
-  }
-  return { module, problems };
-}
-
+/** Instance for exercising link/client methods; settings go through the kit's real `require`/`get`. */
 function configured(env: Record<string, string> = {}): TasksModule {
-  const { module, problems } = configure({ ...BASE, ...env });
+  const all: Record<string, string> = { ...BASE, ...env };
+  const module = new TasksModule();
+  const { settings, problems } = createModuleSettings('tasks', (v) =>
+    v.startsWith('ORRERY_TASKS_') ? all[v.slice('ORRERY_TASKS_'.length)] : undefined,
+  );
+  module.configure(settings);
   expect(problems).toEqual([]);
   return module;
 }
+
+const manifest = defineModule({ module: TasksModule, tools });
+
+/** Runs the kit's real configure path (configureModule via createTestClient); returns its problems. */
+async function configProblems(settings: Record<string, string>): Promise<readonly string[]> {
+  try {
+    await createTestClient(manifest, { settings }).close();
+  } catch (err) {
+    if (err instanceof ConfigError) return err.problems;
+    throw err;
+  }
+  return [];
+}
+
+const PREFIX = 'module tasks: configure failed: ';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -59,9 +74,8 @@ describe('TasksModule metadata', () => {
 });
 
 describe('configure', () => {
-  it('accepts a minimal valid config', () => {
-    const { problems } = configure(BASE);
-    expect(problems).toEqual([]);
+  it('accepts a minimal valid config', async () => {
+    expect(await configProblems(BASE)).toEqual([]);
   });
 
   it('strips trailing slashes and keeps a path prefix', async () => {
@@ -74,47 +88,113 @@ describe('configure', () => {
     );
   });
 
-  it('reports missing URL and provider together', () => {
-    const { problems } = configure({});
-    expect(problems).toHaveLength(2);
-    expect(problems.join('\n')).toContain('ORRERY_TASKS_VIKUNJA_URL');
-    expect(problems.join('\n')).toContain('ORRERY_TASKS_VIKUNJA_OIDC_PROVIDER');
+  it('reports missing URL and provider together', async () => {
+    expect(await configProblems({})).toEqual([
+      'ORRERY_TASKS_VIKUNJA_URL is required by module tasks',
+      'ORRERY_TASKS_VIKUNJA_OIDC_PROVIDER is required by module tasks',
+    ]);
   });
 
   it.each([
-    ['not a url', 'not a url'],
-    ['non-http scheme', 'ftp://vk.example.com'],
-    ['query string', 'https://vk.example.com/?x=1'],
-    ['empty query marker', 'https://vk.example.com?'],
-    ['fragment', 'https://vk.example.com/#frag'],
-  ])('rejects an invalid URL (%s) without echoing it', (_label, url) => {
-    const { problems } = configure({ ...BASE, VIKUNJA_URL: url });
-    expect(problems).toHaveLength(1);
-    expect(problems[0]).toContain('ORRERY_TASKS_VIKUNJA_URL');
-    expect(problems[0]).not.toContain(url);
+    ['not a url', 'not a url', 'ORRERY_TASKS_VIKUNJA_URL is not a valid URL'],
+    [
+      'non-http scheme',
+      'ftp://vk.example.com',
+      'ORRERY_TASKS_VIKUNJA_URL must use https: (http: only for loopback hosts, or with ORRERY_TASKS_VIKUNJA_ALLOW_HTTP=true)',
+    ],
+    [
+      'query string',
+      'https://vk.example.com/?x=1',
+      'ORRERY_TASKS_VIKUNJA_URL must not contain a query string or fragment',
+    ],
+    [
+      'empty query marker',
+      'https://vk.example.com?',
+      'ORRERY_TASKS_VIKUNJA_URL must not contain a query string or fragment',
+    ],
+    [
+      'fragment',
+      'https://vk.example.com/#frag',
+      'ORRERY_TASKS_VIKUNJA_URL must not contain a query string or fragment',
+    ],
+  ])('rejects an invalid URL (%s) without echoing it', async (_label, url, message) => {
+    expect(await configProblems({ ...BASE, VIKUNJA_URL: url })).toEqual([PREFIX + message]);
   });
 
-  it.each(['30', '1', '365'])('accepts TOKEN_TTL_DAYS=%s', (ttl) => {
-    expect(configure({ ...BASE, TOKEN_TTL_DAYS: ttl }).problems).toEqual([]);
+  const HTTPS_REQUIRED =
+    'ORRERY_TASKS_VIKUNJA_URL must use https: (http: only for loopback hosts, or with ORRERY_TASKS_VIKUNJA_ALLOW_HTTP=true)';
+
+  it('requires https for non-loopback hosts', async () => {
+    expect(await configProblems({ ...BASE, VIKUNJA_URL: 'http://vikunja:3456' })).toEqual([
+      PREFIX + HTTPS_REQUIRED,
+    ]);
   });
 
-  it.each(['0', '366', '1.5', 'abc', '-1', '1e1'])('rejects TOKEN_TTL_DAYS=%s', (ttl) => {
-    const { problems } = configure({ ...BASE, TOKEN_TTL_DAYS: ttl });
-    expect(problems).toHaveLength(1);
-    expect(problems[0]).toContain('ORRERY_TASKS_TOKEN_TTL_DAYS');
+  it.each(['http://localhost:3456', 'http://127.0.0.1:3456', 'http://[::1]:3456'])(
+    'allows http for loopback host %s',
+    async (url) => {
+      expect(await configProblems({ ...BASE, VIKUNJA_URL: url })).toEqual([]);
+    },
+  );
+
+  it('allows http for other hosts with VIKUNJA_ALLOW_HTTP=true', async () => {
+    expect(
+      await configProblems({
+        ...BASE,
+        VIKUNJA_URL: 'http://vikunja:3456',
+        VIKUNJA_ALLOW_HTTP: 'true',
+      }),
+    ).toEqual([]);
   });
 
-  it('rejects only one of the identity settings', () => {
+  it.each(['1', 'TRUE', 'yes', 'false'])('rejects VIKUNJA_ALLOW_HTTP=%s', async (value) => {
+    expect(await configProblems({ ...BASE, VIKUNJA_ALLOW_HTTP: value })).toEqual([
+      PREFIX + 'ORRERY_TASKS_VIKUNJA_ALLOW_HTTP must be exactly "true" when set',
+    ]);
+  });
+
+  it.each(['30', '1', '365'])('accepts TOKEN_TTL_DAYS=%s', async (ttl) => {
+    expect(await configProblems({ ...BASE, TOKEN_TTL_DAYS: ttl })).toEqual([]);
+  });
+
+  it.each(['0', '366', '1.5', 'abc', '-1', '1e1'])('rejects TOKEN_TTL_DAYS=%s', async (ttl) => {
+    expect(await configProblems({ ...BASE, TOKEN_TTL_DAYS: ttl })).toEqual([
+      PREFIX + 'ORRERY_TASKS_TOKEN_TTL_DAYS must be an integer from 1 to 365',
+    ]);
+  });
+
+  it('rejects only one of the identity settings', async () => {
     for (const env of [{ IDENTITY_CLAIM: 'uid' }, { IDENTITY_LINK_KEY: 'orrery' }]) {
-      const { problems } = configure({ ...BASE, ...env });
-      expect(problems).toHaveLength(1);
-      expect(problems[0]).toContain('must be set together');
+      expect(await configProblems({ ...BASE, ...env })).toEqual([
+        PREFIX +
+          'ORRERY_TASKS_IDENTITY_CLAIM and ORRERY_TASKS_IDENTITY_LINK_KEY must be set together',
+      ]);
     }
   });
 
-  it('accepts both identity settings', () => {
-    const { problems } = configure({ ...BASE, IDENTITY_CLAIM: 'uid', IDENTITY_LINK_KEY: 'orrery' });
-    expect(problems).toEqual([]);
+  it('accepts both identity settings', async () => {
+    expect(
+      await configProblems({ ...BASE, IDENTITY_CLAIM: 'uid', IDENTITY_LINK_KEY: 'orrery' }),
+    ).toEqual([]);
+  });
+
+  it('reports every invalid setting in one problem, without echoing values', async () => {
+    const problems = await configProblems({
+      VIKUNJA_URL: 'http://secret-host.example',
+      VIKUNJA_OIDC_PROVIDER: 'authentik',
+      TOKEN_TTL_DAYS: 'nope',
+      IDENTITY_CLAIM: 'uid',
+    });
+    expect(problems).toEqual([
+      PREFIX +
+        [
+          'ORRERY_TASKS_IDENTITY_CLAIM and ORRERY_TASKS_IDENTITY_LINK_KEY must be set together',
+          'ORRERY_TASKS_TOKEN_TTL_DAYS must be an integer from 1 to 365',
+          HTTPS_REQUIRED,
+        ].join('; '),
+    ]);
+    expect(problems.join('')).not.toContain('secret-host');
+    expect(problems.join('')).not.toContain('nope');
   });
 });
 
@@ -172,6 +252,7 @@ describe('startLink', () => {
       callbackUrl: 'https://orrery.example/link/callback/backend',
       state: 'state-1',
       saveScratch: vi.fn(),
+      signal,
     } as never);
 
     const out = new URL(step.redirect);
@@ -182,6 +263,96 @@ describe('startLink', () => {
     );
     expect(out.searchParams.get('state')).toBe('state-1');
     expect(out.searchParams.get('scope')).toBe('openid profile');
+  });
+});
+
+describe('link signals', () => {
+  /** A fetch that never answers and rejects when the signal it was given aborts. */
+  function hangingFetch(): {
+    fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
+    seen: AbortSignal[];
+  } {
+    const seen: AbortSignal[] = [];
+    const fetchMock = vi.fn<typeof fetch>(
+      (input, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          const sig = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+          if (sig === undefined) throw new Error('fetch called without a signal');
+          seen.push(sig);
+          sig.addEventListener('abort', () => {
+            reject(sig.reason as Error);
+          });
+        }),
+    );
+    return { fetchMock, seen };
+  }
+
+  const startCtx = (ctxSignal: AbortSignal) =>
+    ({
+      user: { sub: 'u1', clientId: undefined, scopes: [], claims: {} },
+      callbackUrl: 'https://orrery.example/link/callback/backend',
+      state: 's',
+      saveScratch: vi.fn(),
+      signal: ctxSignal,
+    }) as never;
+
+  it('startLink aborts the fetch after the 10 s timeout', async () => {
+    // AbortSignal.timeout runs on Node internals, which vitest fake timers do not cover: stub it.
+    const timeout = new AbortController();
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timeout.signal);
+    const { fetchMock, seen } = hangingFetch();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const pending = configured().startLink(startCtx(new AbortController().signal));
+    const assertion = expect(pending).rejects.toBeDefined();
+    await vi.waitFor(() => {
+      expect(seen).toHaveLength(1);
+    });
+    expect(timeoutSpy).toHaveBeenCalledWith(10_000);
+    expect(seen[0]?.aborted).toBe(false);
+    timeout.abort(new Error('timeout'));
+    await assertion;
+    expect(seen[0]?.aborted).toBe(true);
+    timeoutSpy.mockRestore();
+  });
+
+  it('startLink aborts the fetch when ctx.signal aborts', async () => {
+    const outer = new AbortController();
+    const { fetchMock, seen } = hangingFetch();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const pending = configured().startLink(startCtx(outer.signal));
+    const assertion = expect(pending).rejects.toBeDefined();
+    await vi.waitFor(() => {
+      expect(seen).toHaveLength(1);
+    });
+    expect(seen[0]?.aborted).toBe(false);
+    outer.abort(new Error('shutdown'));
+    await assertion;
+    expect(seen[0]?.aborted).toBe(true);
+  });
+
+  it('completeLink propagates ctx.signal abort to the fetch', async () => {
+    const outer = new AbortController();
+    const { fetchMock, seen } = hangingFetch();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const pending = configured().completeLink({
+      user: { sub: 'u1', clientId: undefined, scopes: [], claims: {} },
+      callbackUrl: 'https://orrery.example/cb',
+      params: new URLSearchParams({ code: 'c', state: 's' }),
+      scratch: undefined,
+      log: createCapturingLogger().logger,
+      signal: outer.signal,
+    });
+    const assertion = expect(pending).rejects.toBeDefined();
+    await vi.waitFor(() => {
+      expect(seen.length).toBeGreaterThan(0);
+    });
+    expect(seen[0]?.aborted).toBe(false);
+    outer.abort(new Error('shutdown'));
+    await assertion;
+    expect(seen[0]?.aborted).toBe(true);
   });
 });
 
