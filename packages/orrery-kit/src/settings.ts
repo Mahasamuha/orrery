@@ -38,7 +38,7 @@ export function isReserved(key: string): boolean {
 /**
  * Builds the `ModuleSettings` for `moduleName` over the env record `env`. `get`/`require`
  * throw on an invalid or kit-owned key (a programming error in the module). Problem messages
- * name the variable, never its value. `values` is `undefined`; {@link configureModule} sets it
+ * name the variable, never its value. `values` is `undefined`; `configureModule` sets it
  * when the module declares a settings spec.
  */
 export function createModuleSettings(moduleName: string, env: SettingsEnv): ModuleSettingsResult {
