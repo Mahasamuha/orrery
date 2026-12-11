@@ -1,8 +1,16 @@
+import { ConfigError, envPrefix } from '../config.js';
+import { configureModule } from '../settings.js';
 import { loadManifest } from '../manifest.js';
 import type { ModuleManifest } from '../manifest.js';
 import { buildModuleServer } from '../server.js';
 import type { ModuleServer } from '../server.js';
-import type { CredentialStore, LinkIssuer, ModuleRuntimeConfig, OrreryLogger } from '../types.js';
+import type {
+  CredentialStore,
+  LinkIssuer,
+  ModuleRuntimeConfig,
+  ModuleSettings,
+  OrreryLogger,
+} from '../types.js';
 import { createCapturingLogger } from './capturing-logger.js';
 import { FakeCredentialStore } from './fake-credential-store.js';
 import { FakeLinkIssuer } from './fake-link-issuer.js';
@@ -25,6 +33,8 @@ export interface TestClientOptions {
   linkIssuer?: LinkIssuer;
   logger?: OrreryLogger;
   config?: Partial<ModuleRuntimeConfig>;
+  /** Module settings handed to `configure`, keys without the `ORRERY_<NAME>_` prefix. */
+  settings?: Record<string, string>;
 }
 
 export interface TestClient {
@@ -53,6 +63,7 @@ export function createTestClient<B>(
   opts: TestClientOptions = {},
 ): TestClient {
   const loaded = loadManifest(manifest);
+  applySettings(loaded.module, opts.settings);
   const allScopes = loaded.module.scopes.map((s) => s.name);
   const logs = createCapturingLogger();
   const credentials = opts.credentials ?? new FakeCredentialStore();
@@ -134,4 +145,18 @@ export function createTestClient<B>(
   }
 
   return forUser(opts.user ?? { sub: 'test-user' });
+}
+
+/** Runs `configure` over the settings record; throws ConfigError like startOrrery does. */
+export function applySettings(
+  module: { readonly name: string; configure?(settings: ModuleSettings): void },
+  settings: Record<string, string> = {},
+): void {
+  const prefix = envPrefix(module.name);
+  const { problems, causes } = configureModule(module, (envVar) =>
+    envVar.startsWith(prefix) ? settings[envVar.slice(prefix.length)] : undefined,
+  );
+  if (problems.length > 0) {
+    throw new ConfigError(problems, causes.length > 0 ? { cause: causes[0] } : undefined);
+  }
 }

@@ -6,8 +6,15 @@ if [[ ! -f .env ]]; then
   for v in ADMIN TRAEFIK MOD_TASKS MOD_CALENDAR; do
     echo "VALKEY_${v}_PASSWORD=$(openssl rand -hex 24)"
   done > .env
+  echo "VIKUNJA_SECRET=$(openssl rand -hex 32)" >> .env
   chmod 600 .env
   echo "created .env"
+fi
+if ! grep -q '^VIKUNJA_SECRET=' .env; then
+  # Keep a last line without a trailing newline intact.
+  if [[ -s .env && -n "$(tail -c1 .env)" ]]; then echo >> .env; fi
+  echo "VIKUNJA_SECRET=$(openssl rand -hex 32)" >> .env
+  echo "appended VIKUNJA_SECRET to .env"
 fi
 set -a; . ./.env; set +a
 : "${VALKEY_ADMIN_PASSWORD:?}" "${VALKEY_TRAEFIK_PASSWORD:?}" "${VALKEY_MOD_TASKS_PASSWORD:?}" "${VALKEY_MOD_CALENDAR_PASSWORD:?}"

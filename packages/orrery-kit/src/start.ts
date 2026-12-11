@@ -35,6 +35,7 @@ import type {
   WorkerRegistration,
   WorkerRegistry,
 } from './types.js';
+import { configureModule } from './settings.js';
 
 export interface StartOptions {
   readonly available: readonly ModuleManifest[];
@@ -248,6 +249,21 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
         .map((e) => (e instanceof Error ? e.message : String(e)))
         .join('\n')}`,
       { cause: loadErrors[0] },
+    );
+  }
+
+  // Hand each module its settings; report every missing setting and failed configure at once.
+  const settingsProblems: string[] = [];
+  const settingsCauses: unknown[] = [];
+  for (const { loaded } of loadedModules) {
+    const result = configureModule(loaded.module, (key) => env[key]);
+    settingsProblems.push(...result.problems);
+    settingsCauses.push(...result.causes);
+  }
+  if (settingsProblems.length > 0) {
+    throw new ConfigError(
+      settingsProblems,
+      settingsCauses.length > 0 ? { cause: settingsCauses[0] } : undefined,
     );
   }
 

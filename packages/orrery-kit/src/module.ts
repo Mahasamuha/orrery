@@ -3,6 +3,7 @@ import type {
   LinkCompleteContext,
   LinkStartContext,
   LinkStep,
+  ModuleSettings,
   OrreryLogger,
   OrreryUser,
   ScopeDefinition,
@@ -30,6 +31,14 @@ export abstract class OrreryModule<B = unknown> {
 
   /** Module-level error mapping; return undefined for errors you don't recognise. */
   mapError?(err: unknown): OrreryError | undefined;
+
+  /**
+   * Called once at startup, before any port opens, with this module's `ORRERY_<NAME>_<key>`
+   * settings. Read what you need (e.g. `settings.require('VIKUNJA_URL')`) and keep it on the
+   * instance. Missing required settings and throws are reported together with every other
+   * module's settings problems, once the kit's own config (ports, URLs, Valkey) has validated.
+   */
+  configure?(settings: ModuleSettings): void;
 
   // -------------------------------------------------------------------------
   // Linking (design.md → Linking → `/link` flow). Required when any tool needs a credential.

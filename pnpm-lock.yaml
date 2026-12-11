@@ -33,6 +33,24 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.19.4)(vite@8.4.1(@types/node@24.19.4)(yaml@2.9.1))
 
+  apps/worker:
+    dependencies:
+      '@mahasamuha/orrery-kit':
+        specifier: workspace:*
+        version: link:../../packages/orrery-kit
+      '@mahasamuha/orrery-module-tasks':
+        specifier: workspace:*
+        version: link:../../modules/tasks
+
+  modules/tasks:
+    dependencies:
+      '@mahasamuha/orrery-kit':
+        specifier: workspace:*
+        version: link:../../packages/orrery-kit
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
   packages/orrery-kit:
     dependencies:
       '@mahasamuha/asterism-verify':

@@ -218,6 +218,14 @@ export type SchemaOutput<S extends StandardSchemaV1> = StandardSchemaV1.InferOut
 // Runtime config (parsed from env by config.ts)
 // ---------------------------------------------------------------------------
 
+/** A module's own `ORRERY_<NAME>_<key>` environment settings (see `OrreryModule.configure`). */
+export interface ModuleSettings {
+  /** ORRERY_<NAME>_<key>, trimmed; undefined when unset or empty. */
+  get(key: string): string | undefined;
+  /** Same, but records a config problem when missing (returns '' in that case so configure can continue). */
+  require(key: string): string;
+}
+
 export interface ModuleRuntimeConfig {
   /** Module name as used in ORRERY_MODULES, e.g. `tasks`. */
   readonly name: string;
