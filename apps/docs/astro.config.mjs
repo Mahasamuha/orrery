@@ -35,7 +35,13 @@ export default defineConfig({
             // Hide members inherited from outside the kit (Error's stack, cause, captureStackTrace...).
             plugin: [
               fileURLToPath(new URL('./typedoc/hide-external-inherited.mjs', import.meta.url)),
+              // Runs TypeDoc's validation, which starlight-typedoc skips, and fails on warnings.
+              fileURLToPath(new URL('./typedoc/validate.mjs', import.meta.url)),
             ],
+            // Every public item needs a doc comment; with treatWarningsAsErrors a gap fails the build.
+            validation: { notDocumented: true },
+            // The constructor type inside ModuleManifest.module; the property's comment covers it.
+            intentionallyNotDocumented: ['@mahasamuha/orrery-kit.ModuleManifest.module.__type'],
           },
         }),
       ],
