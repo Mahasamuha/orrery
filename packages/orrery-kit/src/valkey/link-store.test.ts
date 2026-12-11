@@ -1,46 +1,14 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_LINK_FLOW_TTL_MS, DEFAULT_LINK_TTL_MS } from '../limits.js';
+import { createFakeKv } from '../test-support/fake-kv.js';
 import type { LinkFlow } from '../types.js';
-import type { KvClient, KvSetOptions } from './kv.js';
-import {
-  DEFAULT_LINK_FLOW_TTL_MS,
-  DEFAULT_LINK_TTL_MS,
-  ValkeyLinkIssuer,
-  ValkeyLinkStore,
-  linkFlowKey,
-  linkStateKey,
-} from './link-store.js';
-
-function fakeKv() {
-  const data = new Map<string, string>();
-  const setCalls: { key: string; opts: KvSetOptions | undefined }[] = [];
-  const get = vi.fn((k: string) => Promise.resolve(data.get(k)));
-  const getDel = vi.fn((k: string) => {
-    const v = data.get(k);
-    data.delete(k);
-    return Promise.resolve(v);
-  });
-  const set = vi.fn((k: string, v: string, opts?: KvSetOptions) => {
-    setCalls.push({ key: k, opts });
-    if (opts?.nx === true && data.has(k)) return Promise.resolve(false);
-    data.set(k, v);
-    return Promise.resolve(true);
-  });
-  const kv: KvClient = {
-    get,
-    set,
-    getDel,
-    del: vi.fn(() => Promise.resolve(0)),
-    ping: vi.fn(() => Promise.resolve()),
-    close: vi.fn(() => Promise.resolve()),
-  };
-  return { kv, data, setCalls, spies: { get, set, getDel } };
-}
+import { ValkeyLinkIssuer, ValkeyLinkStore, linkFlowKey, linkStateKey } from './link-store.js';
 
 const ID_A = 'A'.repeat(43);
 const ID_B = 'B'.repeat(43);
 
 function make(randomId?: () => string) {
-  const f = fakeKv();
+  const f = createFakeKv();
   const store = new ValkeyLinkStore({
     kv: f.kv,
     module: 'tasks',
@@ -62,7 +30,7 @@ describe('constants and keys', () => {
 
 describe('ValkeyLinkStore constructor', () => {
   it.each([0, -1, 1.5, 2_147_483_648, Number.NaN])('rejects TTL %s', (ttl) => {
-    const { kv } = fakeKv();
+    const { kv } = createFakeKv();
     expect(() => new ValkeyLinkStore({ kv, module: 'm', linkTtlMs: ttl, flowTtlMs: 1 })).toThrow(
       /linkTtlMs/,
     );
@@ -72,7 +40,7 @@ describe('ValkeyLinkStore constructor', () => {
   });
 
   it('accepts the maximum TTL', () => {
-    const { kv } = fakeKv();
+    const { kv } = createFakeKv();
     expect(
       () => new ValkeyLinkStore({ kv, module: 'm', linkTtlMs: 2_147_483_647, flowTtlMs: 1 }),
     ).not.toThrow();
@@ -84,7 +52,9 @@ describe('link state', () => {
     const { store, setCalls, data } = make();
     const id = await store.createLinkState('u1');
     expect(id).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    expect(setCalls).toEqual([{ key: `tasks:link:${id}`, opts: { pxMs: 1000, nx: true } }]);
+    expect(setCalls).toEqual([
+      expect.objectContaining({ key: `tasks:link:${id}`, opts: { pxMs: 1000, nx: true } }),
+    ]);
     const stored = JSON.parse(data.get(`tasks:link:${id}`) ?? '') as Record<string, unknown>;
     expect(stored).toMatchObject({ v: 1, sub: 'u1' });
     expect(typeof stored['createdAt']).toBe('number');
@@ -176,7 +146,7 @@ describe('link flow', () => {
     async (flow) => {
       const { store, setCalls } = make();
       const id = await store.createFlow(flow);
-      expect(setCalls[0]).toEqual({
+      expect(setCalls[0]).toMatchObject({
         key: `tasks:linkflow:${id}`,
         opts: { pxMs: 2000, nx: true },
       });

@@ -40,8 +40,6 @@ function parseNonNegativeInt(env: Env, key: string, fallback: number, problems: 
   return Number(raw);
 }
 
-export { MAX_TIMER_MS };
-
 /** Problems with a drain/timeout pair: 0 <= drain < timeout <= MAX_TIMER_MS. */
 export function validateShutdownTimings(
   drainMs: number,

@@ -15,9 +15,20 @@ import type {
 } from '../types.js';
 import type { AsterismClient } from './asterism-client.js';
 import { createLinkRoutes } from './routes.js';
+import { challengeFor } from './pkce.js';
+import { CredentialUnreadableError } from '../valkey/credential-store.js';
 
 const ORIGIN = 'https://tasks.example.com';
 const HOST = 'tasks.example.com';
+
+/** Routes register both GET and POST; this is the one each actually serves. */
+const PRIMARY: Record<string, 'GET' | 'POST'> = {
+  '/link': 'GET',
+  '/link/start': 'POST',
+  '/link/callback/identity': 'GET',
+  '/link/callback/backend': 'GET',
+};
+const primaryOf = (path: string): 'GET' | 'POST' => PRIMARY[path] ?? 'GET';
 const AUDIENCE = `${ORIGIN}/mcp`;
 
 type RevokeCtx = { signal: AbortSignal; log: OrreryLogger };
@@ -116,7 +127,7 @@ function setup(
     path: string,
     init: { method?: string; query?: string; headers?: Record<string, string>; body?: string } = {},
   ): Promise<Response> => {
-    const method = init.method ?? find(path).methods[0] ?? 'GET';
+    const method = init.method ?? primaryOf(path);
     const headers: Record<string, string> = { host: HOST, ...init.headers };
     if (init.body !== undefined) headers['content-type'] ??= 'application/x-www-form-urlencoded';
     return find(path).handler(
@@ -127,7 +138,7 @@ function setup(
       }),
     );
   };
-  return { module, store, credentials, verifier, cap, exchange, routes, call };
+  return { module, store, credentials, verifier, cap, exchange, authorize, routes, call };
 }
 
 type Ctx = ReturnType<typeof setup>;
@@ -239,6 +250,59 @@ describe('POST /link/start', () => {
     const again = await c.call('/link/start', { body: `s=${stateId}` });
     expect(again.status).toBe(410);
     expectHeaders(again);
+  });
+
+  it('does not burn the link state when the authorize URL cannot be resolved', async () => {
+    const c = setup();
+    const id = await c.store.createLinkState('user-1');
+    c.authorize.mockRejectedValueOnce(new Error('discovery down'));
+    const res = await c.call('/link/start', { body: `s=${id}` });
+    expect(res.status).toBe(500);
+    expect(c.store.stateCount).toBe(1);
+    expect(c.store.flowCount).toBe(0);
+    const retry = await c.call('/link/start', { body: `s=${id}` });
+    expect(retry.status).toBe(303);
+  });
+
+  it('sends the S256 challenge of the stored verifier and later exchanges that verifier', async () => {
+    const c = setup();
+    const f = await startFlow(c);
+    const flow = c.store.inspectFlow(f.cookie);
+    if (flow?.phase !== 'identity') throw new Error('expected identity flow');
+    const challenge = c.authorize.mock.calls[0]?.[0].codeChallenge;
+    expect(challenge).toBe(challengeFor(flow.pkceVerifier));
+    expect(challenge).not.toBe(flow.pkceVerifier);
+    expect(new URL(f.res.headers.get('location') ?? '').searchParams.get('code_challenge')).toBe(
+      challenge,
+    );
+    vi.mocked(c.exchange).mockResolvedValueOnce(c.verifier.issue({ sub: 'user-1' }));
+    await c.call('/link/callback/identity', {
+      query: `?code=abc&state=${f.oauthState}`,
+      headers: cookieHeader(f.cookie),
+    });
+    expect(c.exchange.mock.calls[0]?.[0].codeVerifier).toBe(flow.pkceVerifier);
+  });
+
+  it('rejects a non-numeric Content-Length without consuming the state', async () => {
+    const c = setup();
+    const id = await c.store.createLinkState('user-1');
+    const res = await c.call('/link/start', {
+      body: `s=${id}`,
+      headers: { 'content-length': 'abc' },
+    });
+    expect(res.status).toBe(400);
+    expect(c.store.stateCount).toBe(1);
+  });
+
+  it('does not reject on a zero Content-Length header alone', async () => {
+    const c = setup();
+    const id = await c.store.createLinkState('user-1');
+    // The header check passes ("0" <= cap); the failure, if any, comes from elsewhere.
+    const res = await c.call('/link/start', {
+      body: `s=${id}`,
+      headers: { 'content-length': '0' },
+    });
+    expect(res.status).not.toBe(400);
   });
 
   it('accepts a matching Origin and rejects a different one', async () => {
@@ -360,6 +424,58 @@ describe('GET /link/callback/identity', () => {
     expect(c.module.startCtx?.signal.aborted).toBe(false);
     expect(res.headers.get('set-cookie')).toContain('Max-Age=600');
     expect(c.store.flowIds()).toHaveLength(1); // identity flow consumed
+  });
+
+  it.each([
+    ['missing state', (_o: string) => '?code=abc'],
+    ['empty state', (_o: string) => '?code=abc&state='],
+    ['empty code', (o: string) => `?code=&state=${o}`],
+  ])('rejects %s without burning the flow', async (_name, query) => {
+    const c = setup();
+    const f = await startFlow(c);
+    const bad = await c.call('/link/callback/identity', {
+      query: query(f.oauthState),
+      headers: cookieHeader(f.cookie),
+    });
+    expect(bad.status).toBe(400);
+    expect(c.exchange).not.toHaveBeenCalled();
+    vi.mocked(c.exchange).mockResolvedValueOnce(c.verifier.issue({ sub: 'user-1' }));
+    const ok = await c.call('/link/callback/identity', {
+      query: `?code=abc&state=${f.oauthState}`,
+      headers: cookieHeader(f.cookie),
+    });
+    expect(ok.status).toBe(303);
+  });
+
+  it('shows a fixed 400 page when the identity token fails validation', async () => {
+    const c = setup();
+    const f = await startFlow(c);
+    vi.mocked(c.exchange).mockResolvedValueOnce(c.verifier.issue({ sub: 'user-1' }));
+    c.verifier.failWith('expired');
+    const res = await c.call('/link/callback/identity', {
+      query: `?code=abc&state=${f.oauthState}`,
+      headers: cookieHeader(f.cookie),
+    });
+    expect(res.status).toBe(400);
+    expectHeaders(res);
+    const body = await res.text();
+    expect(body).toContain('Sign-in could not be verified');
+    expect(body).not.toContain('expired');
+    const warn = c.cap.entries.find((e) => e.level === 'warn' && /token rejected/.test(e.msg));
+    expect(warn?.fields).toMatchObject({ reason: 'expired' });
+    expect(c.module.startCtx).toBeUndefined();
+  });
+
+  it('keeps a JWKS outage as a 500', async () => {
+    const c = setup();
+    const f = await startFlow(c);
+    vi.mocked(c.exchange).mockResolvedValueOnce(c.verifier.issue({ sub: 'user-1' }));
+    c.verifier.failWith('jwks_unavailable');
+    const res = await c.call('/link/callback/identity', {
+      query: `?code=abc&state=${f.oauthState}`,
+      headers: cookieHeader(f.cookie),
+    });
+    expect(res.status).toBe(500);
   });
 
   it('is single use: replaying the cookie fails', async () => {
@@ -698,6 +814,35 @@ describe('GET /link/callback/backend', () => {
     expect(await c.credentials.get('user-1')).toEqual({ secret: 'old' });
   });
 
+  it('replaces an unreadable stored credential without revoking', async () => {
+    const c = setup();
+    c.credentials.seed('user-1', { secret: 'old' });
+    const b = await identityDone(c);
+    vi.spyOn(c.credentials, 'get').mockRejectedValueOnce(
+      new CredentialUnreadableError({ cause: new Error('bad seal') }),
+    );
+    const res = await c.call('/link/callback/backend', {
+      query: b.q,
+      headers: cookieHeader(b.cookie),
+    });
+    expect(res.status).toBe(200);
+    expect(c.module.revokeImpl).not.toHaveBeenCalled();
+    expect(await c.credentials.get('user-1')).toEqual({ secret: 'new-secret' });
+    const warn = c.cap.entries.find((e) => e.level === 'warn' && /unreadable/.test(e.msg));
+    expect(JSON.stringify(warn?.fields['errorChain'])).toContain('bad seal');
+  });
+
+  it('passes a logger to revoke', async () => {
+    const c = setup();
+    c.credentials.seed('user-1', { secret: 'old' });
+    const b = await identityDone(c);
+    await c.call('/link/callback/backend', { query: b.q, headers: cookieHeader(b.cookie) });
+    expect(c.module.revokeImpl).toHaveBeenCalledWith(
+      { secret: 'old' },
+      expect.objectContaining({ log: expect.anything() as unknown }),
+    );
+  });
+
   it('requires the backend state before completing', async () => {
     const c = setup();
     const b = await identityDone(c);
@@ -785,6 +930,18 @@ describe('hook timeouts', () => {
     expect(c.cap.entries.some((e) => e.level === 'warn' && /revoking/.test(e.msg))).toBe(true);
   });
 
+  it('clears the timer when the hook resolves in time', async () => {
+    const c = setup({ hookTimeoutMs: 30 });
+    const b = await identityDone(c);
+    const res = await c.call('/link/callback/backend', {
+      query: b.q,
+      headers: cookieHeader(b.cookie),
+    });
+    expect(res.status).toBe(200);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(c.module.completeCtx?.signal.aborted).toBe(false);
+  });
+
   it('does not leak an unhandled rejection when a late hook rejects', async () => {
     const c = setup({ hookTimeoutMs: 20 });
     let reject: (e: Error) => void = () => undefined;
@@ -796,7 +953,11 @@ describe('hook timeouts', () => {
     process.on('unhandledRejection', unhandled);
     try {
       const b = await identityDone(c);
-      await c.call('/link/callback/backend', { query: b.q, headers: cookieHeader(b.cookie) });
+      const res = await c.call('/link/callback/backend', {
+        query: b.q,
+        headers: cookieHeader(b.cookie),
+      });
+      expect(res.status).toBe(500);
       reject(new Error('late'));
       await new Promise((r) => setTimeout(r, 20));
       expect(unhandled).not.toHaveBeenCalled();
@@ -845,7 +1006,8 @@ describe('error handling', () => {
     expectHeaders(r);
 
     const g = await startFlow(c);
-    vi.mocked(c.exchange).mockResolvedValueOnce('unknown-token');
+    vi.mocked(c.exchange).mockResolvedValueOnce(c.verifier.issue({ sub: 'user-1' }));
+    c.verifier.failWith('jwks_unavailable');
     const r2 = await c.call('/link/callback/identity', {
       query: `?code=a&state=${g.oauthState}`,
       headers: cookieHeader(g.cookie),
@@ -925,9 +1087,9 @@ describe('request validation', () => {
       for (const headers of [{ host: 'evil.example.com' }, { host: '' }]) {
         const res = await r.handler(
           new Request(`${ORIGIN}${r.path}`, {
-            method: r.methods[0] ?? 'GET',
+            method: primaryOf(r.path),
             headers,
-            ...(r.methods[0] === 'POST'
+            ...(primaryOf(r.path) === 'POST'
               ? {
                   body: 's=a',
                   headers: { ...headers, 'content-type': 'application/x-www-form-urlencoded' },
@@ -956,21 +1118,23 @@ describe('request validation', () => {
   it('returns 405 with Allow for the wrong method', async () => {
     const c = setup();
     for (const r of c.routes) {
-      const wrong = r.methods[0] === 'GET' ? 'POST' : 'GET';
+      const wrong = primaryOf(r.path) === 'GET' ? 'POST' : 'GET';
       const res = await c.call(r.path, { method: wrong });
       expect(res.status).toBe(405);
-      expect(res.headers.get('allow')).toBe(r.methods[0]);
+      expect(res.headers.get('allow')).toBe(primaryOf(r.path));
       expectHeaders(res);
     }
   });
 
   it('declares the four routes', () => {
     const c = setup();
-    expect(c.routes.map((r) => `${r.methods.join()} ${r.path}`)).toEqual([
-      'GET /link',
-      'POST /link/start',
-      'GET /link/callback/identity',
-      'GET /link/callback/backend',
+    expect(c.routes.map((r) => r.path)).toEqual([
+      '/link',
+      '/link/start',
+      '/link/callback/identity',
+      '/link/callback/backend',
     ]);
+    // Both methods are registered so fastmcp never answers a mismatch itself.
+    for (const r of c.routes) expect([...r.methods].sort()).toEqual(['GET', 'POST']);
   });
 });

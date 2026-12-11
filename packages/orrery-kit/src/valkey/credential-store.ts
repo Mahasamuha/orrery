@@ -12,6 +12,17 @@ export interface SealedCredentialStoreOptions {
   readonly now?: () => Date;
 }
 
+/**
+ * A stored credential exists but cannot be unsealed or parsed (wrong key, tampering, corruption).
+ * Distinct from Valkey failures so callers can tell "unreadable" from "store unavailable".
+ */
+export class CredentialUnreadableError extends Error {
+  constructor(options?: ErrorOptions) {
+    super('stored credential could not be read', options);
+    this.name = 'CredentialUnreadableError';
+  }
+}
+
 /** `<module>:cred:<base64url(sub)>` (no padding). */
 export function credentialKey(module: string, sub: string): string {
   if (sub === '') {
@@ -94,7 +105,7 @@ export class SealedCredentialStore implements CredentialStore {
     try {
       credential = parseStored(await unseal(stored, this.keys), this.module, sub);
     } catch (cause) {
-      throw new Error('stored credential could not be read', { cause });
+      throw new CredentialUnreadableError({ cause });
     }
 
     if (credential.expiresAt !== undefined && credential.expiresAt <= this.now()) {

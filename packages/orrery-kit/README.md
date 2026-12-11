@@ -43,7 +43,7 @@ Per module:
 
 Shutdown runs in order: deregister every module from the router, wait the drain period, abort in-flight tool calls (`ctx.signal`), close the servers, close Valkey. The whole sequence is bounded by `ORRERY_SHUTDOWN_TIMEOUT_MS`; when it elapses, a signal-initiated stop (SIGINT/SIGTERM) exits the process. Constraint: `0 <= ORRERY_SHUTDOWN_DRAIN_MS < ORRERY_SHUTDOWN_TIMEOUT_MS <= 2147483647`. A call cancelled by shutdown is rendered as a retryable-maybe "service is restarting" error.
 
-Tool timeouts: a tool without `timeout` gets 30 s (`DEFAULT_TOOL_TIMEOUT_MS`); a declared timeout must be a positive integer of at most 2147483647 ms (2^31-1, the `setTimeout` limit). The timer also covers credential lookup and backend construction. Valkey commands (get/set/del/ping) time out after 2 s by default.
+Tool timeouts: a tool without `timeout` gets 30 s (`DEFAULT_TOOL_TIMEOUT_MS`); a declared timeout must be a positive integer of at most 2147483647 ms (2^31-1, the `setTimeout` limit). The timer also covers credential lookup and backend construction. Valkey commands (get/set/getdel/del/ping) time out after 2 s by default.
 
 ## Routes
 
@@ -58,7 +58,7 @@ Each module server listens on its own port:
 
 Modules whose tools need a per-user backend credential let users link their backend account through the browser. When a tool fails because the user has no credential, the error carries `https://<host>/link?s=<id>`. The flow:
 
-1. `/link?s=<id>` shows an interstitial naming the backend. The user confirms with a POST to `/link/start`, which consumes the state id, sets the `__Host-orrery-link` cookie and redirects to the Asterism authorize endpoint (PKCE, no scope).
+1. `/link?s=<id>` shows an interstitial naming the backend. The user confirms with a POST to `/link/start`, which consumes the state id, sets the `__Host-orrery-link-<module>` cookie and redirects to the Asterism authorize endpoint (PKCE, no scope).
 2. `/link/callback/identity` exchanges the code and checks the token's `sub` matches the user the state was issued for, then calls `module.startLink`, which redirects the browser to the backend.
 3. `/link/callback/backend` calls `module.completeLink`; the resulting credential is sealed and stored.
 
@@ -73,7 +73,7 @@ Routes: `GET /link`, `POST /link/start`, `GET /link/callback/identity`, `GET /li
 
 Deployment requirements:
 
-- Valkey. Without `ORRERY_VALKEY_URL` (or `ORRERY_LINK_CLIENT_ID`) linking is off: `GET /link` answers `501` and link errors render without a URL.
+- Valkey. Without `ORRERY_VALKEY_URL` (and no test store) linking is off: `GET /link` answers `501` and link errors render without a URL. With Valkey but no `ORRERY_LINK_CLIENT_ID`, startup fails if any selected module has a credential tool; otherwise linking is off as above.
 - An Asterism static client named "Orrery link": public, PKCE. Its redirect URIs must include each module's `https://<host>/link/callback/identity`; the worker logs the exact URI at startup. Set its id as `ORRERY_LINK_CLIENT_ID`.
 - The module's Valkey ACL needs `+getdel` (state ids and flows are consumed atomically).
 - Proxy access logs record `/link?s=` and the callback query strings (single-use ids, OAuth codes). Filter query strings on `/link*` where you can.
@@ -82,11 +82,17 @@ Deployment requirements:
 
 - Status codes: `410` expired or already-used link; `400` bad request or a cookie/state mismatch; `403` signed in as a different account than the link was issued for; `405` wrong method; `500` with a `ref` for internal errors.
 - Flow cookie: `__Host-orrery-link-<module>`, `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`, `Max-Age` equal to the flow TTL.
-- `POST /link/start` requires a same-origin form post (`application/x-www-form-urlencoded`, at most 2048 bytes).
+- `POST /link/start` rejects a cross-origin `Origin` header (a missing `Origin` is accepted; the `sub` match is the guard) and requires `application/x-www-form-urlencoded`, at most 2048 bytes.
+- Every `/link` route returns `400` if `Host` does not match the module's public host.
+- A link URL is attached for both a missing credential and a rejected one (`CredentialRejected` leads to re-link).
+- A stored credential past `expiresAt` reads as missing and is not revoked on re-link.
+- `startLink` redirects must be `http(s)`.
+- `GET`/`POST` on the wrong `/link` path returns `405` with `Allow`.
 - Backend leg `state`: the kit generates it and passes it as `ctx.state` to `startLink`. The module must send it to the backend as the OAuth `state`; the kit verifies it on `/link/callback/backend`.
 - Hooks (`startLink`, `completeLink`, `revoke`) are bounded by a 30 s timeout, exposed as `ctx.signal`.
 - `saveScratch` accepts at most 4 KB of JSON. Do not keep long-lived secrets there: flow records are stored unsealed in Valkey for the flow TTL.
-- Trust assumption: all modules share one public link client, so Asterism does not stop a compromised module from requesting another module's audience. The user would see that on the consent screen.
+
+Design and threat model: Constellation notes share, `orrery/plans/design.md` → Linking.
 
 ## orrery-keygen
 

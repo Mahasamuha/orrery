@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ConfigError, parseRuntimeConfig } from './config.js';
-import { DEFAULT_LINK_FLOW_TTL_MS, DEFAULT_LINK_TTL_MS } from './valkey/link-store.js';
+import { DEFAULT_LINK_FLOW_TTL_MS, DEFAULT_LINK_TTL_MS } from './limits.js';
 
 const available = ['tasks', 'calendar', 'my-mod'];
 

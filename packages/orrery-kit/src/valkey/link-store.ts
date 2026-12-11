@@ -1,10 +1,8 @@
 import { isPlainObject } from '../guards.js';
-import { DEFAULT_LINK_FLOW_TTL_MS, DEFAULT_LINK_TTL_MS, MAX_TIMER_MS } from '../limits.js';
+import { MAX_TIMER_MS } from '../limits.js';
 import { randomToken } from '../link/pkce.js';
 import type { LinkFlow, LinkIssuer, LinkState, LinkStore } from '../types.js';
 import type { KvClient } from './kv.js';
-
-export { DEFAULT_LINK_FLOW_TTL_MS, DEFAULT_LINK_TTL_MS };
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const RECORD_VERSION = 1;

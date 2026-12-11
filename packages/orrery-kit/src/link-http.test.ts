@@ -276,6 +276,24 @@ describe('/link over HTTP', () => {
     expect((await startPost(h, stateId)).status).toBe(303);
   });
 
+  it('answers a wrong method with the kit 405 page, security headers and Allow', async () => {
+    const h = await setup();
+    const getStart = await req(h, { path: '/link/start' });
+    expect(getStart.status).toBe(405);
+    expect(header(getStart, 'allow')).toBe('POST');
+    expect(header(getStart, 'cache-control')).toBe('no-store');
+    expect(header(getStart, 'content-security-policy')).toContain("default-src 'none'");
+    const postLink = await req(h, {
+      method: 'POST',
+      path: '/link',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: 's=x',
+    });
+    expect(postLink.status).toBe(405);
+    expect(header(postLink, 'allow')).toBe('GET');
+    expect(header(postLink, 'content-security-policy')).toContain("default-src 'none'");
+  });
+
   it('serves 501 at /link when linking is not configured', { timeout: 15_000 }, async () => {
     const server = await createHttpTestServer(manifest);
     try {

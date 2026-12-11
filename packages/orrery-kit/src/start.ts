@@ -396,7 +396,7 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
           : undefined;
       const linkIssuer =
         opts.linkIssuerFor?.(moduleName) ??
-        (linkStore !== undefined
+        (linkStore !== undefined && link !== undefined
           ? new ValkeyLinkIssuer({ store: linkStore, publicUrl: moduleConfig.publicUrl })
           : new UnconfiguredLinkIssuer());
       built.push(

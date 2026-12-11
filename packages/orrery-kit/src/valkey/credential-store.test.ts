@@ -4,7 +4,11 @@ import { seal } from '../crypto/seal.js';
 import { SealError } from '../crypto/seal.js';
 import type { SealKeyPair } from '../crypto/types.js';
 import { errorChain } from '../errors/chain.js';
-import { SealedCredentialStore, credentialKey } from './credential-store.js';
+import {
+  CredentialUnreadableError,
+  SealedCredentialStore,
+  credentialKey,
+} from './credential-store.js';
 
 const SECRET = 'hunter2-super-secret-token';
 const NOW = new Date('2026-06-01T00:00:00Z');
@@ -127,6 +131,7 @@ describe('SealedCredentialStore', () => {
     const s2 = setup({ keys: otherKeys });
     s2.data.set(k, data.get(k) ?? '');
     const err: unknown = await s2.store.get('u1').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CredentialUnreadableError);
     expect((err as Error).message).toBe('stored credential could not be read');
     expect(errorChain(err).some((e) => e instanceof SealError)).toBe(true);
   });
@@ -161,6 +166,17 @@ describe('SealedCredentialStore', () => {
     const s = setup();
     s.data.set(credentialKey('tasks', 'u1'), await seal(JSON.stringify(body), keys.publicKey));
     await expect(s.store.get('u1')).rejects.toThrow('stored credential could not be read');
+  });
+
+  it('throws CredentialUnreadableError (with cause) for unreadable records, not for KV errors', async () => {
+    const s = setup();
+    s.data.set(credentialKey('tasks', 'u1'), 'plaintext');
+    const unreadable: unknown = await s.store.get('u1').catch((e: unknown) => e);
+    expect(unreadable).toBeInstanceOf(CredentialUnreadableError);
+    expect((unreadable as Error).cause).toBeDefined();
+    s.kv.get.mockRejectedValueOnce(new Error('down'));
+    const unavailable: unknown = await s.store.get('u1').catch((e: unknown) => e);
+    expect(unavailable).not.toBeInstanceOf(CredentialUnreadableError);
   });
 
   it('wraps KV errors', async () => {

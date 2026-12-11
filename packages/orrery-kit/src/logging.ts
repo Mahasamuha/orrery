@@ -18,6 +18,8 @@ const SECRET_KEYS = [
   'code_verifier',
   'pkceVerifier',
   'oauthState',
+  'state',
+  'backendState',
   'flowId',
   'linkStateId',
   'cookie',

@@ -10,6 +10,7 @@ import type { ModuleManifest } from './manifest.js';
 import { OrreryModule } from './module.js';
 import { startOrrery } from './start.js';
 import type { RunningOrrery, StartOptions } from './start.js';
+import { LinkRequiredError } from './errors/classes.js';
 import { FakeLinkStore } from './testing/fake-link-store.js';
 import { freePort } from './testing/http-test-server.js';
 import { mcpHeaders, rpcBody } from './testing/rpc.js';
@@ -21,8 +22,8 @@ import type {
   ScopeDefinition,
   ToolContext,
 } from './types.js';
+import { createFakeKv } from './test-support/fake-kv.js';
 import { ValkeyLinkStore } from './valkey/link-store.js';
-import type { KvClient } from './valkey/kv.js';
 
 // Only the two factories whose arguments are under test are replaced; the real
 // TokenValidationError stays so the auth adapter's instanceof checks keep working.
@@ -34,7 +35,11 @@ vi.mock('./link/asterism-client.js', () => ({ createAsterismClient: vi.fn() }));
 
 const ISSUER = 'https://asterism.example.test';
 
-function manifestFor(name: string, needsCredential: boolean): ModuleManifest {
+function manifestFor(
+  name: string,
+  needsCredential: boolean,
+  throwsLinkRequired = false,
+): ModuleManifest {
   class M extends OrreryModule {
     readonly name = name;
     readonly displayName = name.toUpperCase();
@@ -58,6 +63,7 @@ function manifestFor(name: string, needsCredential: boolean): ModuleManifest {
     readonly requiredScopes = [`${name}.read`];
     override readonly needsCredential = needsCredential;
     async execute(_input: unknown, ctx: ToolContext<{ secretLength: number }>): Promise<unknown> {
+      if (throwsLinkRequired) throw new LinkRequiredError();
       if (!needsCredential) return 'pong';
       const backend = await ctx.backend();
       return `secret length ${String(backend.secretLength)}`;
@@ -88,26 +94,6 @@ function goodVerifier(): Verifier {
       token === 'good'
         ? Promise.resolve(principal)
         : Promise.reject(new TokenValidationError('invalid_signature', 'bad')),
-  };
-}
-
-function memoryKv(): KvClient {
-  const data = new Map<string, string>();
-  return {
-    get: (k) => Promise.resolve(data.get(k)),
-    set: (k, v, opts) => {
-      if (opts?.nx === true && data.has(k)) return Promise.resolve(false);
-      data.set(k, v);
-      return Promise.resolve(true);
-    },
-    getDel: (k) => {
-      const v = data.get(k);
-      data.delete(k);
-      return Promise.resolve(v);
-    },
-    del: (k) => Promise.resolve(data.delete(k) ? 1 : 0),
-    ping: () => Promise.resolve(),
-    close: () => Promise.resolve(),
   };
 }
 
@@ -181,7 +167,7 @@ describe('startOrrery link issuer wiring', () => {
   it('puts a peekable <publicOrigin>/link?s=<id> in the credential-missing tool error', async () => {
     const { env, port } = await baseEnv();
     const store = new ValkeyLinkStore({
-      kv: memoryKv(),
+      kv: createFakeKv().kv,
       module: 'alpha',
       linkTtlMs: 60_000,
       flowTtlMs: 60_000,
@@ -208,6 +194,58 @@ describe('startOrrery link issuer wiring', () => {
     ).exec(text);
     expect(match).not.toBeNull();
     expect((await store.peekLinkState(match?.[1] ?? ''))?.sub).toBe('user-1');
+  });
+});
+
+describe('startOrrery without link routes', () => {
+  it('renders no /link URL when a store exists but ORRERY_LINK_CLIENT_ID is unset', async () => {
+    const { env, port } = await baseEnv();
+    const store = new FakeLinkStore();
+    const createLinkState = vi.spyOn(store, 'createLinkState');
+    await start({
+      ...options(manifestFor('alpha', false, true), env),
+      linkStoreFor: () => store,
+    });
+    const params = { name: 'alpha_ping', arguments: {} };
+    const res = await fetch(`http://localhost:${String(port)}/mcp`, {
+      method: 'POST',
+      headers: { ...mcpHeaders('tools/call', params), authorization: 'Bearer good' },
+      body: rpcBody(1, 'tools/call', params),
+    });
+    const text = JSON.stringify(await res.json());
+    expect(text).toContain("isn't linked");
+    expect(text).not.toContain('/link');
+    expect(createLinkState).not.toHaveBeenCalled();
+  });
+});
+
+describe('startOrrery flow cookie lifetime', () => {
+  it('sets the flow cookie Max-Age from ORRERY_LINK_FLOW_TTL_MS (2222 ms rounds up to 3 s)', async () => {
+    const { env, port } = await baseEnv();
+    const store = new FakeLinkStore();
+    const id = await store.createLinkState('user-1');
+    await start({
+      ...options(manifestFor('alpha', true), {
+        ...env,
+        ORRERY_LINK_CLIENT_ID: 'orrery-link',
+        ORRERY_LINK_FLOW_TTL_MS: '2222',
+      }),
+      linkStoreFor: () => store,
+      linkVerifierFor: () => goodVerifier(),
+      asterismClientFor: () => ({
+        authorizeUrl: () => Promise.resolve('https://asterism.example.test/authorize?x=1'),
+        exchangeCode: () => Promise.reject(new Error('not used')),
+      }),
+    });
+    const origin = `http://localhost:${String(port)}`;
+    const res = await fetch(`${origin}/link/start`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', origin },
+      body: new URLSearchParams({ s: id }).toString(),
+    });
+    expect(res.status).toBe(303);
+    expect(res.headers.get('set-cookie')).toContain('Max-Age=3');
   });
 });
 

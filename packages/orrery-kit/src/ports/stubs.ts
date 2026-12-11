@@ -9,7 +9,7 @@ import type {
 
 const CREDENTIAL_MESSAGE =
   'credential store not configured: set ORRERY_VALKEY_URL (and per-module Valkey settings) or pass credentialStoreFor';
-const SIGNER_MESSAGE = 'link issuer not configured: linking needs ORRERY_VALKEY_URL';
+const ISSUER_MESSAGE = 'link issuer not configured: linking needs ORRERY_VALKEY_URL';
 
 /** Throws rather than returning undefined, which would read as "user not linked". */
 export class UnconfiguredCredentialStore implements CredentialStore {
@@ -32,7 +32,7 @@ export class UnconfiguredCredentialStore implements CredentialStore {
 export class UnconfiguredLinkIssuer implements LinkIssuer {
   // eslint-disable-next-line @typescript-eslint/require-await
   async issueLinkUrl(_sub: string): Promise<string> {
-    throw new Error(SIGNER_MESSAGE);
+    throw new Error(ISSUER_MESSAGE);
   }
 }
 

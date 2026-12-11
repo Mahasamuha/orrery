@@ -3,6 +3,7 @@
  * URL, and the authorization-code exchange (public client + PKCE). Token verification is not
  * here; callers use asterism-verify's Verifier on the returned access token.
  */
+import { isPlainObject } from '../guards.js';
 
 export interface AuthorizeParams {
   readonly clientId: string;
@@ -64,10 +65,6 @@ export function metadataUrl(issuer: string): string {
   return `${url.origin}/.well-known/oauth-authorization-server${path}`;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 export function createAsterismClient(opts: AsterismClientOptions): AsterismClient {
   const doFetch = opts.fetch ?? fetch;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -81,7 +78,7 @@ export function createAsterismClient(opts: AsterismClientOptions): AsterismClien
     });
     if (!res.ok) throw new Error(`Asterism metadata request failed (status ${String(res.status)})`);
     const doc: unknown = await res.json();
-    if (!isRecord(doc)) throw new Error('Asterism metadata is not a JSON object');
+    if (!isPlainObject(doc)) throw new Error('Asterism metadata is not a JSON object');
     if (doc['issuer'] !== opts.issuer) throw new Error('Asterism metadata issuer mismatch');
     return {
       authorization: assertSecureEndpoint('authorization_endpoint', doc['authorization_endpoint']),
@@ -147,13 +144,13 @@ export function createAsterismClient(opts: AsterismClientOptions): AsterismClien
       }
       if (!res.ok) {
         const code =
-          isRecord(body) && typeof body['error'] === 'string' ? body['error'] : 'unknown';
+          isPlainObject(body) && typeof body['error'] === 'string' ? body['error'] : 'unknown';
         throw new Error(
           `Asterism token request failed (status ${String(res.status)}, error ${code})`,
         );
       }
       if (
-        !isRecord(body) ||
+        !isPlainObject(body) ||
         typeof body['access_token'] !== 'string' ||
         body['access_token'] === ''
       ) {

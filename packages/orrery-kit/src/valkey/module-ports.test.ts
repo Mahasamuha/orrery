@@ -3,7 +3,7 @@ import { generateKeyPair } from '../crypto/keys.js';
 import type { loadKeyPairFromFile } from '../crypto/keys.js';
 import type { SealKeyPair } from '../crypto/types.js';
 import type { ModuleRuntimeConfig, ModuleValkeyConfig, OrreryLogger } from '../types.js';
-import type { KvClient } from './kv.js';
+import { createFakeKv } from '../test-support/fake-kv.js';
 import { openModulePorts } from './module-ports.js';
 import type { ModulePortsDeps } from './module-ports.js';
 
@@ -43,26 +43,13 @@ function makeDeps(
 ) {
   const ping = vi.fn(overrides.ping ?? (() => Promise.resolve()));
   const close = vi.fn(overrides.close ?? (() => Promise.resolve()));
-  const data = new Map<string, string>();
-  const kv: KvClient = {
-    get: (k) => Promise.resolve(data.get(k)),
-    set: (k, v) => {
-      data.set(k, v);
-      return Promise.resolve(true);
-    },
-    getDel: (k) => {
-      const v = data.get(k);
-      data.delete(k);
-      return Promise.resolve(v);
-    },
-    del: (k) => Promise.resolve(data.delete(k) ? 1 : 0),
-    ping,
-    close,
-  };
+  const { kv, data, setCalls } = createFakeKv();
+  kv.ping = ping;
+  kv.close = close;
   const connect = vi.fn(() => Promise.resolve(kv));
   const loadKeys = vi.fn<typeof loadKeyPairFromFile>(() => Promise.resolve(keys));
   const readFile = vi.fn(overrides.readFile ?? (() => Promise.resolve('file-pw\n')));
-  return { kv, data, ping, close, connect, loadKeys, readFile };
+  return { kv, data, setCalls, ping, close, connect, loadKeys, readFile };
 }
 
 describe('openModulePorts', () => {
@@ -120,6 +107,24 @@ describe('openModulePorts', () => {
         linkTtlMs: 0,
       }),
     ).rejects.toThrow(/linkTtlMs/);
+  });
+
+  it('applies linkTtlMs and flowTtlMs to link states and flows respectively', async () => {
+    const d = makeDeps();
+    const ports = await openModulePorts(
+      'redis://v:6379',
+      moduleConfig({ value: 'p' }),
+      fakeLogger().logger,
+      { ...d, linkTtlMs: 1111, flowTtlMs: 2222 },
+    );
+    await ports.linkStore.createLinkState('u1');
+    await ports.linkStore.createFlow({
+      phase: 'identity',
+      sub: 'u1',
+      oauthState: 's',
+      pkceVerifier: 'v',
+    });
+    expect(d.setCalls.map((c) => c.opts?.pxMs)).toEqual([1111, 2222]);
   });
 
   it('forwards onFatal to connect', async () => {

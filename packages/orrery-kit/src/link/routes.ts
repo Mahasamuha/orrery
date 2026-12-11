@@ -4,7 +4,7 @@
  * rejections get fixed text, unexpected errors get a random reference and are logged in full.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import type { Verifier } from '@mahasamuha/asterism-verify';
+import { TokenValidationError, type Verifier } from '@mahasamuha/asterism-verify';
 import { logErrorChain, serializeChain } from '../errors/chain.js';
 import type { OrreryModule } from '../module.js';
 import type {
@@ -18,10 +18,15 @@ import type { AsterismClient } from './asterism-client.js';
 import { clearFlowCookie, flowCookie, readFlowCookie } from './cookies.js';
 import { interstitialPage, messagePage, securityHeaders } from './pages.js';
 import { generatePkce, randomToken } from './pkce.js';
+import { CredentialUnreadableError } from '../valkey/credential-store.js';
 
 export interface LinkRoute {
   readonly path: string;
-  readonly methods: string[];
+  /**
+   * Methods to register. Every route registers both GET and POST so fastmcp does not answer a
+   * method mismatch itself (bare JSON, no security headers); the handler serves the 405.
+   */
+  readonly methods: readonly string[];
   readonly handler: (request: Request) => Promise<Response>;
 }
 
@@ -93,7 +98,7 @@ export function identityCallbackUrl(publicUrl: string): string {
 }
 
 /** The URL the backend redirects back to; passed to startLink as `callbackUrl`. */
-export function backendCallbackUrl(publicUrl: string): string {
+function backendCallbackUrl(publicUrl: string): string {
   return `${new URL(publicUrl).origin}/link/callback/backend`;
 }
 
@@ -153,7 +158,7 @@ export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
   ): LinkRoute {
     return {
       path,
-      methods: [method],
+      methods: ['GET', 'POST'],
       handler: async (request) => {
         if (request.method !== method) return methodNotAllowed(method);
         try {
@@ -201,8 +206,8 @@ export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
       }, hookTimeoutMs);
     });
     const running = Promise.resolve().then(() => run(controller.signal));
-    // If the timeout wins, a later rejection of the hook must not become unhandled.
-    running.catch(() => undefined);
+    // Promise.race attaches a handler to `running`, so a late rejection after the timeout wins
+    // is handled (and ignored).
     try {
       return await Promise.race([running, timeout]);
     } finally {
@@ -237,23 +242,26 @@ export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
     const id = new URLSearchParams(raw).get('s');
     if (id === null || id === '') throw badRequest();
 
-    const state = await store.consumeLinkState(id);
-    if (state === undefined) throw new Rejection(410, 'Link expired', GONE_TEXT);
-
     const pkce = generatePkce();
     const oauthState = randomToken();
-    const flowId = await store.createFlow({
-      phase: 'identity',
-      sub: state.sub,
-      oauthState,
-      pkceVerifier: pkce.verifier,
-    });
+    // Resolve the authorize URL before consuming the link state: an Asterism discovery failure
+    // must not burn the single-use state.
     const location = await asterism.authorizeUrl({
       clientId,
       redirectUri: identityCallback,
       resource: config.audience,
       state: oauthState,
       codeChallenge: pkce.challenge,
+    });
+
+    const state = await store.consumeLinkState(id);
+    if (state === undefined) throw new Rejection(410, 'Link expired', GONE_TEXT);
+
+    const flowId = await store.createFlow({
+      phase: 'identity',
+      sub: state.sub,
+      oauthState,
+      pkceVerifier: pkce.verifier,
     });
     return redirect(location, flowCookie(moduleName, flowId, flowTtlSeconds));
   });
@@ -278,7 +286,24 @@ export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
       code,
       codeVerifier: flow.pkceVerifier,
     });
-    const principal = await verifier.verify(accessToken);
+    let principal;
+    try {
+      principal = await verifier.verify(accessToken);
+    } catch (err) {
+      // An invalid token is the user's problem (fixed 400 page); an unreachable JWKS is ours.
+      if (err instanceof TokenValidationError && err.reason !== 'jwks_unavailable') {
+        routeLog.warn(
+          { errorCode: 'token_invalid', reason: err.reason },
+          'link identity token rejected',
+        );
+        throw new Rejection(
+          400,
+          'Cannot continue',
+          'Sign-in could not be verified. Ask the assistant to try again.',
+        );
+      }
+      throw err;
+    }
     if (principal.subject !== flow.sub) {
       routeLog.warn(
         { expectedSub: flow.sub, actualSub: principal.subject },
@@ -366,8 +391,21 @@ export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
       }),
     );
 
-    // A failed read throws: overwriting without knowing the old credential would orphan it.
-    const previous = await credentials.get(flow.sub);
+    // A failed read throws: overwriting without knowing the old credential would orphan it. The
+    // exception is a record that exists but cannot be unsealed or parsed: it can never be used
+    // or revoked, so it must not block re-linking; the new credential replaces it.
+    // An expired stored credential reads as missing (get returns undefined), so it is not revoked.
+    let previous: Awaited<ReturnType<CredentialStore['get']>>;
+    try {
+      previous = await credentials.get(flow.sub);
+    } catch (err) {
+      if (!(err instanceof CredentialUnreadableError)) throw err;
+      hookLog.warn(
+        { errorChain: serializeChain(err) },
+        'stored credential unreadable; replacing it without revoking',
+      );
+      previous = undefined;
+    }
     await credentials.put(flow.sub, credential);
 
     // Only after a successful put, and never when the backend handed back the same secret.

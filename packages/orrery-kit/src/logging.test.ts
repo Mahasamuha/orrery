@@ -112,6 +112,8 @@ describe('createLogger', () => {
       'flowId',
       'linkStateId',
       'cookie',
+      'state',
+      'backendState',
     ];
     const flat = Object.fromEntries(keys.map((k) => [k, `v-${k}`]));
     log.info(

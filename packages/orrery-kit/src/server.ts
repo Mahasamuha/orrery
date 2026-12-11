@@ -146,7 +146,7 @@ export function buildModuleServer<B>(
       log,
     });
     for (const route of routes) {
-      server.customRoute({ path: route.path, methods: route.methods }, route.handler);
+      server.customRoute({ path: route.path, methods: [...route.methods] }, route.handler);
     }
     // Operators register this redirect URI with Asterism for the link client.
     log.info(

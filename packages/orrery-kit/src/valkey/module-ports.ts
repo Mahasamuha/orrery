@@ -15,7 +15,8 @@ import type {
 import { SealedCredentialStore } from './credential-store.js';
 import type { KvClient } from './kv.js';
 import { connectKv } from './node-redis-client.js';
-import { DEFAULT_LINK_FLOW_TTL_MS, DEFAULT_LINK_TTL_MS, ValkeyLinkStore } from './link-store.js';
+import { DEFAULT_LINK_FLOW_TTL_MS, DEFAULT_LINK_TTL_MS } from '../limits.js';
+import { ValkeyLinkStore } from './link-store.js';
 import { ValkeyWorkerRegistry } from './worker-registry.js';
 
 export interface ModulePorts {
