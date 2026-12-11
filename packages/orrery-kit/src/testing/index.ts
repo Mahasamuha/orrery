@@ -1,3 +1,11 @@
+/**
+ * Test harness for modules: an in-memory client, an HTTP test server with real auth, fakes for
+ * the credential store, link store and issuer, a fake token verifier and a capturing logger.
+ * Never imported by production code.
+ *
+ * @packageDocumentation
+ * @module @mahasamuha/orrery-kit/testing
+ */
 export { createFakeVerifier } from './fake-verifier.js';
 export type { FakeVerifier, FakeVerifierOptions, IssueOptions } from './fake-verifier.js';
 export { FakeCredentialStore } from './fake-credential-store.js';
