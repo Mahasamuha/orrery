@@ -99,4 +99,44 @@ describe('createLogger', () => {
     }
     expect(raw).toContain('"accept":"ok"');
   });
+
+  it('redacts link and OAuth flow secrets at depth 0-2 and set-cookie headers', () => {
+    const s = sink();
+    const log = createLogger({ level: 'info', destination: s.destination });
+    const keys = [
+      'code',
+      'codeVerifier',
+      'code_verifier',
+      'pkceVerifier',
+      'oauthState',
+      'flowId',
+      'linkStateId',
+      'cookie',
+      'state',
+      'backendState',
+    ];
+    const flat = Object.fromEntries(keys.map((k) => [k, `v-${k}`]));
+    log.info(
+      {
+        ...flat,
+        one: { ...flat },
+        two: { inner: { ...flat } },
+        headers: { 'set-cookie': 'sc-dash', setCookie: 'sc-camel', accept: 'ok' },
+        req: { headers: { 'set-cookie': 'sc-nested', setCookie: 'sc-nested2' } },
+      },
+      'm',
+    );
+    const raw = JSON.stringify(s.lines()[0]);
+    expect(raw).not.toMatch(/v-|sc-/);
+    expect(raw).toContain('"accept":"ok"');
+  });
+
+  it('keeps error codes visible under errorCode', () => {
+    const s = sink();
+    const log = createLogger({ level: 'info', destination: s.destination });
+    log.info({ errorCode: 'LINK_REQUIRED', errorChain: [{ errorCode: 'ECONNREFUSED' }] }, 'm');
+    const raw = JSON.stringify(s.lines()[0]);
+    expect(raw).toContain('LINK_REQUIRED');
+    expect(raw).toContain('ECONNREFUSED');
+  });
 });

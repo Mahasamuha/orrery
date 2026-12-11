@@ -23,7 +23,7 @@ import type {
   BackendCredential,
   CredentialStore,
   ErrorMapper,
-  LinkStateSigner,
+  LinkIssuer,
   OrreryLogger,
   OrreryUser,
   ToolContext,
@@ -48,7 +48,7 @@ export interface BoundaryDeps<B> {
   readonly moduleDisplayName: string;
   readonly log: OrreryLogger;
   readonly credentials: CredentialStore;
-  readonly linkSigner: LinkStateSigner;
+  readonly linkIssuer: LinkIssuer;
   createBackend(credential: BackendCredential, user: OrreryUser): B | Promise<B>;
   readonly moduleMapError: ErrorMapper | undefined;
   /** The FastMCP instance's getContext. */
@@ -103,7 +103,7 @@ function resolveError<B>(
       logErrorChain(
         log,
         err,
-        { mapper: level, code: mapped.code },
+        { mapper: level, errorCode: mapped.code },
         'error mapper did not keep original as cause; original follows',
       );
     }
@@ -115,7 +115,7 @@ function resolveError<B>(
 async function withLinkUrl(
   resolved: OrreryError,
   sub: string | undefined,
-  signer: LinkStateSigner,
+  issuer: LinkIssuer,
   log: OrreryLogger,
 ): Promise<OrreryError> {
   if (sub === undefined) return resolved;
@@ -126,10 +126,10 @@ async function withLinkUrl(
     return resolved;
   }
   try {
-    return resolved.withLinkUrl(await signer.issueLinkUrl(sub));
-  } catch (signerErr) {
-    logErrorChain(log, signerErr, {}, 'could not issue link URL');
-    log.warn({ code: resolved.code }, 'rendering link error without a link URL');
+    return resolved.withLinkUrl(await issuer.issueLinkUrl(sub));
+  } catch (issuerErr) {
+    logErrorChain(log, issuerErr, {}, 'could not issue link URL');
+    log.warn({ errorCode: resolved.code }, 'rendering link error without a link URL');
     return resolved;
   }
 }
@@ -252,8 +252,8 @@ export function createToolHandler<B>(
         log,
         deps.shutdownSignal?.aborted === true && !timedOut,
       );
-      resolved = await withLinkUrl(resolved, sub, deps.linkSigner, log);
-      logErrorChain(log, resolved, { code: resolved.code }, 'tool call failed');
+      resolved = await withLinkUrl(resolved, sub, deps.linkIssuer, log);
+      logErrorChain(log, resolved, { errorCode: resolved.code }, 'tool call failed');
       recordErrorChain(span, resolved);
       throw new RenderedToolError(
         renderError(resolved, { moduleDisplayName: deps.moduleDisplayName, correlationId }),

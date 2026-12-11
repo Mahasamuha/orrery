@@ -18,7 +18,7 @@ import type {
   BackendCredential,
   CredentialStore,
   ErrorMapper,
-  LinkStateSigner,
+  LinkIssuer,
   OrreryLogger,
   ToolContext,
 } from './types.js';
@@ -70,7 +70,7 @@ interface Setup {
   entries: LogEntry[];
   deps: BoundaryDeps<Backend>;
   credentialsGet: Mock<CredentialStore['get']>;
-  issueLinkUrl: Mock<LinkStateSigner['issueLinkUrl']>;
+  issueLinkUrl: Mock<LinkIssuer['issueLinkUrl']>;
   createBackend: ReturnType<typeof vi.fn>;
 }
 
@@ -85,7 +85,7 @@ function setup(overrides: Partial<BoundaryDeps<Backend>> = {}, withAuth = true):
     moduleDisplayName: 'Tasks',
     log: capturingLogger(entries),
     credentials: { get: credentialsGet, put: vi.fn(), delete: vi.fn() },
-    linkSigner: { issueLinkUrl },
+    linkIssuer: { issueLinkUrl },
     createBackend,
     moduleMapError: undefined,
     getContext: () => makeContext(withAuth),
@@ -314,7 +314,7 @@ describe('createToolHandler: backend and identity', () => {
 });
 
 describe('createToolHandler: link required', () => {
-  it('renders LinkRequired with the signer URL and ref', async () => {
+  it('renders LinkRequired with the issuer URL and ref', async () => {
     const { deps, issueLinkUrl, credentialsGet } = setup();
     credentialsGet.mockResolvedValue(undefined);
     const execute = vi.fn();
@@ -326,16 +326,16 @@ describe('createToolHandler: link required', () => {
     );
   });
 
-  it('renders without a URL and warns when the signer fails', async () => {
+  it('renders without a URL and warns when the issuer fails', async () => {
     const { deps, issueLinkUrl, credentialsGet, entries } = setup();
     credentialsGet.mockResolvedValue(undefined);
-    issueLinkUrl.mockRejectedValue(new Error('signer down'));
+    issueLinkUrl.mockRejectedValue(new Error('issuer down'));
     const err = await rendered(createToolHandler(makeTool(vi.fn()), deps)({}));
     expect(err.message).not.toContain('https://');
     expect(err.message).toContain('Ask the user to reconnect this connector');
     expect(err.message).toContain('(ref 4bf92f35)');
     expect(entries.some((e) => e.level === 'warn')).toBe(true);
-    expect(JSON.stringify(entries)).toContain('signer down');
+    expect(JSON.stringify(entries)).toContain('issuer down');
   });
 });
 
@@ -462,7 +462,7 @@ describe('createToolHandler: error resolution', () => {
       tool: 'list_tasks',
       correlationId: '4bf92f35',
       sub: 'user-1',
-      code: 'INTERNAL',
+      errorCode: 'INTERNAL',
     });
   });
 

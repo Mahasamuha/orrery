@@ -1,4 +1,12 @@
-import type { BackendCredential, OrreryUser, ScopeDefinition } from './types.js';
+import type {
+  BackendCredential,
+  LinkCompleteContext,
+  LinkStartContext,
+  LinkStep,
+  OrreryLogger,
+  OrreryUser,
+  ScopeDefinition,
+} from './types.js';
 import type { OrreryError } from './errors/index.js';
 
 /**
@@ -23,5 +31,29 @@ export abstract class OrreryModule<B = unknown> {
   /** Module-level error mapping; return undefined for errors you don't recognise. */
   mapError?(err: unknown): OrreryError | undefined;
 
-  // Linking hooks (startLink / completeLink / renew) are not built yet.
+  // -------------------------------------------------------------------------
+  // Linking (design.md → Linking → `/link` flow). Required when any tool needs a credential.
+  // -------------------------------------------------------------------------
+
+  /** Shown on the `/link` page: "Link your <backendName> account to Orrery <displayName>". */
+  readonly backendName?: string;
+
+  /** Sends the browser to the backend's own flow, which must return to `ctx.callbackUrl`. */
+  startLink?(ctx: LinkStartContext): Promise<LinkStep>;
+
+  /**
+   * Turns the backend callback into a credential; throw to fail the link. Should check that the
+   * backend account belongs to `ctx.user` where the backend exposes that (the kit can't).
+   */
+  completeLink?(ctx: LinkCompleteContext): Promise<BackendCredential>;
+
+  /**
+   * Called with the old credential after a re-link has stored the new one. Skipped when the new
+   * secret equals the old. Best effort: failures and timeouts (`signal` aborts) are logged and
+   * the link still succeeds.
+   */
+  revoke?(
+    credential: BackendCredential,
+    ctx: { signal: AbortSignal; log: OrreryLogger },
+  ): Promise<void>;
 }

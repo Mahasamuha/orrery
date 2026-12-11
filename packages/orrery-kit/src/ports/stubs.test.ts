@@ -3,7 +3,7 @@ import type { OrreryLogger } from '../types.js';
 import {
   LoggingWorkerRegistry,
   UnconfiguredCredentialStore,
-  UnconfiguredLinkStateSigner,
+  UnconfiguredLinkIssuer,
 } from './stubs.js';
 
 function fakeLogger(info: Mock<OrreryLogger['info']>): OrreryLogger {
@@ -36,11 +36,9 @@ describe('UnconfiguredCredentialStore', () => {
   });
 });
 
-describe('UnconfiguredLinkStateSigner', () => {
+describe('UnconfiguredLinkIssuer', () => {
   it('rejects issueLinkUrl', async () => {
-    await expect(new UnconfiguredLinkStateSigner().issueLinkUrl('u')).rejects.toThrow(
-      /not configured/,
-    );
+    await expect(new UnconfiguredLinkIssuer().issueLinkUrl('u')).rejects.toThrow(/not configured/);
   });
 });
 

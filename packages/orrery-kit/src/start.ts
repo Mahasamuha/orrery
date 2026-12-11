@@ -5,25 +5,31 @@
  */
 import { randomBytes } from 'node:crypto';
 import { hostname } from 'node:os';
+import { createVerifier } from '@mahasamuha/asterism-verify';
+import type { Verifier } from '@mahasamuha/asterism-verify';
 import type { FastMCP, RemoteAuthProvider, TokenVerifier } from '@prefecthq/fastmcp-ts/server';
 import { ConfigError, parseRuntimeConfig, validateShutdownTimings } from './config.js';
 import { logErrorChain } from './errors/index.js';
 import { createLogger } from './logging.js';
+import { createAsterismClient } from './link/asterism-client.js';
+import type { AsterismClient } from './link/asterism-client.js';
 import { WORKER_ID_RE } from './names.js';
 import { loadManifest } from './manifest.js';
 import type { LoadedModule, ModuleManifest } from './manifest.js';
 import {
   LoggingWorkerRegistry,
   UnconfiguredCredentialStore,
-  UnconfiguredLinkStateSigner,
+  UnconfiguredLinkIssuer,
 } from './ports/stubs.js';
 import { buildModuleServer } from './server.js';
-import type { ModuleServer } from './server.js';
+import type { LinkDeps, ModuleServer } from './server.js';
+import { ValkeyLinkIssuer } from './valkey/link-store.js';
 import { openModulePorts } from './valkey/module-ports.js';
 import type { ModulePorts } from './valkey/module-ports.js';
 import type {
   CredentialStore,
-  LinkStateSigner,
+  LinkIssuer,
+  LinkStore,
   ModuleRuntimeConfig,
   OrreryLogger,
   WorkerRegistration,
@@ -38,8 +44,17 @@ export interface StartOptions {
   readonly logger?: OrreryLogger;
   /** Default: sealed Valkey store when ORRERY_VALKEY_URL is set, else UnconfiguredCredentialStore. */
   readonly credentialStoreFor?: (moduleName: string) => CredentialStore;
-  /** Default: UnconfiguredLinkStateSigner. */
-  readonly linkSignerFor?: (moduleName: string) => LinkStateSigner;
+  /** Default: ValkeyLinkIssuer over the module's link store when Valkey is set, else UnconfiguredLinkIssuer. */
+  readonly linkIssuerFor?: (moduleName: string) => LinkIssuer;
+  /**
+   * Link state/flow store (tests). Default: the module's Valkey store. Setting it turns linking
+   * on even without Valkey, provided ORRERY_LINK_CLIENT_ID is set.
+   */
+  readonly linkStoreFor?: (moduleName: string) => LinkStore;
+  /** Verifier for the /link identity token (tests). Default: asterism-verify for the module's audience. */
+  readonly linkVerifierFor?: (config: ModuleRuntimeConfig) => Verifier;
+  /** Asterism OAuth client for /link (tests). Default: createAsterismClient({ issuer }). */
+  readonly asterismClientFor?: (config: ModuleRuntimeConfig) => AsterismClient;
   /** Default: Valkey registry when ORRERY_VALKEY_URL is set, else LoggingWorkerRegistry. */
   readonly workerRegistryFor?: (moduleName: string) => WorkerRegistry;
   /** Opens a module's Valkey-backed ports (tests inject a fake). Default: openModulePorts. */
@@ -236,6 +251,16 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
     );
   }
 
+  const needsLinking = loadedModules.some(({ loaded }) =>
+    loaded.tools.some((t) => t.needsCredential),
+  );
+  const linkingPossible = config.valkeyUrl !== undefined || opts.linkStoreFor !== undefined;
+  if (needsLinking && linkingPossible && config.linkClientId === undefined) {
+    throw new ConfigError([
+      'ORRERY_LINK_CLIENT_ID is required: a selected module has tools that need a linked account',
+    ]);
+  }
+
   const openPorts = opts.openPorts ?? openModulePorts;
   if (config.valkeyUrl === undefined) {
     log.warn({}, 'ORRERY_VALKEY_URL not set: using stub credential store and worker registry');
@@ -337,6 +362,8 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
         }
         state.ports = await openPorts(config.valkeyUrl, { ...moduleConfig, valkey }, log, {
           onFatal: handleFatal(moduleName),
+          linkTtlMs: config.linkTtlMs,
+          flowTtlMs: config.linkFlowTtlMs,
         });
       }
       // Recorded before anything else can throw so rollback sees the open ports.
@@ -349,13 +376,37 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
       state.registry =
         opts.workerRegistryFor?.(moduleName) ?? state.ports?.registry ?? stubRegistry;
       const authOverride = opts.authFor?.(moduleConfig);
+      const linkStore = opts.linkStoreFor?.(moduleName) ?? state.ports?.linkStore;
+      const link: LinkDeps | undefined =
+        linkStore !== undefined && config.linkClientId !== undefined
+          ? {
+              store: linkStore,
+              verifier:
+                opts.linkVerifierFor?.(moduleConfig) ??
+                createVerifier({
+                  issuer: config.asterismIssuer,
+                  audience: moduleConfig.audience,
+                }),
+              asterism:
+                opts.asterismClientFor?.(moduleConfig) ??
+                createAsterismClient({ issuer: config.asterismIssuer }),
+              clientId: config.linkClientId,
+              flowTtlMs: config.linkFlowTtlMs,
+            }
+          : undefined;
+      const linkIssuer =
+        opts.linkIssuerFor?.(moduleName) ??
+        (linkStore !== undefined && link !== undefined
+          ? new ValkeyLinkIssuer({ store: linkStore, publicUrl: moduleConfig.publicUrl })
+          : new UnconfiguredLinkIssuer());
       built.push(
         buildModuleServer(loaded, {
           config: moduleConfig,
           asterismIssuer: config.asterismIssuer,
           log,
           credentials,
-          linkSigner: (opts.linkSignerFor ?? (() => new UnconfiguredLinkStateSigner()))(moduleName),
+          linkIssuer,
+          ...(link !== undefined ? { link } : {}),
           ...(authOverride !== undefined ? { auth: authOverride } : {}),
           shutdownSignal: shutdownController.signal,
         }),

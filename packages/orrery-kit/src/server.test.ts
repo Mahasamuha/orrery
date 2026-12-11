@@ -8,7 +8,14 @@ import type { ModuleServer } from './server.js';
 import { freePort, rawRequest } from './testing/http-test-server.js';
 import { mcpHeaders, rpcBody } from './testing/rpc.js';
 import { OrreryTool } from './tool.js';
-import type { CredentialStore, LinkStateSigner, OrreryLogger, ScopeDefinition } from './types.js';
+import type {
+  BackendCredential,
+  CredentialStore,
+  LinkIssuer,
+  LinkStep,
+  OrreryLogger,
+  ScopeDefinition,
+} from './types.js';
 
 const SECRET = 'hunter2-super-secret';
 
@@ -23,6 +30,14 @@ class FakeModule extends OrreryModule<{ id: string }> {
 
   createBackendClient(): { id: string } {
     return { id: 'backend' };
+  }
+
+  override startLink(): Promise<LinkStep> {
+    return Promise.resolve({ redirect: 'https://backend.test/authorize' });
+  }
+
+  override completeLink(): Promise<BackendCredential> {
+    return Promise.resolve({ secret: 'linked' });
   }
 }
 
@@ -120,7 +135,7 @@ function build(authOverride?: TokenVerifier): ModuleServer<{ id: string }> {
     put: vi.fn(() => Promise.resolve()),
     delete: vi.fn(() => Promise.resolve()),
   };
-  const linkSigner: LinkStateSigner = {
+  const linkIssuer: LinkIssuer = {
     issueLinkUrl: vi.fn((sub: string) => Promise.resolve(`https://link.example/start?sub=${sub}`)),
   };
   const auth: TokenVerifier = authOverride ?? {
@@ -138,7 +153,7 @@ function build(authOverride?: TokenVerifier): ModuleServer<{ id: string }> {
     asterismIssuer: 'https://asterism.example.test',
     log: fakeLogger(),
     credentials,
-    linkSigner,
+    linkIssuer,
     auth,
   });
 }
@@ -224,7 +239,7 @@ describe('buildModuleServer', () => {
     expect(JSON.stringify(res)).not.toContain(SECRET);
   });
 
-  it('renders LinkRequired with the signer URL when no credential is stored', async () => {
+  it('renders LinkRequired with the issuer URL when no credential is stored', async () => {
     const res = await rpc(build(), 'tools/call', { name: 'linked', arguments: {} }, ['fake.read']);
     expect(res.result?.['isError']).toBe(true);
     expect(toolText(res)).toContain('https://link.example/start?sub=user-1');
@@ -249,7 +264,7 @@ describe('buildModuleServer', () => {
     try {
       const res = await fetch(`http://127.0.0.1:${String(port)}/link`);
       expect(res.status).toBe(501);
-      expect(await res.json()).toEqual({ error: 'linking is not implemented yet' });
+      expect(await res.json()).toEqual({ error: 'linking is not configured' });
     } finally {
       await ms.server.close();
     }

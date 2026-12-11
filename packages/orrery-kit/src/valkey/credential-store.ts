@@ -1,4 +1,5 @@
 import { unseal, seal } from '../crypto/seal.js';
+import { isPlainObject } from '../guards.js';
 import type { SealKeyPair } from '../crypto/types.js';
 import type { BackendCredential, CredentialStore, OrreryLogger } from '../types.js';
 import type { KvClient } from './kv.js';
@@ -9,6 +10,17 @@ export interface SealedCredentialStoreOptions {
   readonly keys: SealKeyPair;
   readonly log: OrreryLogger;
   readonly now?: () => Date;
+}
+
+/**
+ * A stored credential exists but cannot be unsealed or parsed (wrong key, tampering, corruption).
+ * Distinct from Valkey failures so callers can tell "unreadable" from "store unavailable".
+ */
+export class CredentialUnreadableError extends Error {
+  constructor(options?: ErrorOptions) {
+    super('stored credential could not be read', options);
+    this.name = 'CredentialUnreadableError';
+  }
 }
 
 /** `<module>:cred:<base64url(sub)>` (no padding). */
@@ -31,12 +43,6 @@ interface Stored {
   secret: string;
   expiresAt?: string;
   metadata?: Record<string, unknown>;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const proto: unknown = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
 }
 
 /** Strict shape check. Throws messages that never include values. */
@@ -99,7 +105,7 @@ export class SealedCredentialStore implements CredentialStore {
     try {
       credential = parseStored(await unseal(stored, this.keys), this.module, sub);
     } catch (cause) {
-      throw new Error('stored credential could not be read', { cause });
+      throw new CredentialUnreadableError({ cause });
     }
 
     if (credential.expiresAt !== undefined && credential.expiresAt <= this.now()) {

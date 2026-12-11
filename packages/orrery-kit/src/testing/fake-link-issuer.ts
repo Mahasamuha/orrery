@@ -1,7 +1,7 @@
-import type { LinkStateSigner } from '../types.js';
+import type { LinkIssuer } from '../types.js';
 
-/** Deterministic LinkStateSigner: `${baseUrl}?state=fake-${encodeURIComponent(sub)}`. */
-export class FakeLinkStateSigner implements LinkStateSigner {
+/** Deterministic LinkIssuer: `${baseUrl}?state=fake-${encodeURIComponent(sub)}`. */
+export class FakeLinkIssuer implements LinkIssuer {
   private readonly urls: string[] = [];
 
   constructor(private readonly baseUrl = 'https://link.test/link') {}

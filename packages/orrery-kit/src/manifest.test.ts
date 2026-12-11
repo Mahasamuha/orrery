@@ -5,7 +5,13 @@ import { defineModule, loadManifest, ManifestError } from './manifest.js';
 import type { ModuleManifest } from './manifest.js';
 import { OrreryModule } from './module.js';
 import { OrreryTool } from './tool.js';
-import type { BackendCredential, OrreryUser, ScopeDefinition, ToolContext } from './types.js';
+import type {
+  BackendCredential,
+  LinkStep,
+  OrreryUser,
+  ScopeDefinition,
+  ToolContext,
+} from './types.js';
 
 interface TasksClient {
   list(): string[];
@@ -23,6 +29,12 @@ class TasksModule extends OrreryModule<TasksClient> {
   ];
   createBackendClient(_c: BackendCredential, _u: OrreryUser): TasksClient {
     return { list: () => [] };
+  }
+  override startLink(): Promise<LinkStep> {
+    return Promise.resolve({ redirect: 'https://backend.test/authorize' });
+  }
+  override completeLink(): Promise<BackendCredential> {
+    return Promise.resolve({ secret: 'linked' });
   }
 }
 
@@ -182,6 +194,36 @@ describe('loadManifest', () => {
   it('accepts a valid output schema and timeout', () => {
     const tool = toolWith({ output: z.string(), timeout: 1000 });
     expect(() => loadManifest({ module: TasksModule, tools: [tool] })).not.toThrow();
+  });
+
+  describe('link hooks', () => {
+    it.each([
+      [
+        'both hooks',
+        { startLink: undefined, completeLink: undefined },
+        'startLink and completeLink',
+      ],
+      ['startLink', { startLink: undefined }, 'startLink'],
+      ['completeLink', { completeLink: undefined }, 'completeLink'],
+    ])('requires them when a tool needs a credential (missing %s)', (_label, overrides, named) => {
+      const problems = problemsOf(() =>
+        loadManifest({ module: moduleWith(overrides), tools: [ListTasks] }),
+      );
+      expect(problems.join('\n')).toContain(`must implement ${named}`);
+    });
+
+    it('does not require them when no tool needs a credential', () => {
+      const tool = toolWith({ needsCredential: false });
+      const mod = moduleWith({ startLink: undefined, completeLink: undefined });
+      expect(() => loadManifest({ module: mod, tools: [tool] })).not.toThrow();
+    });
+
+    it('rejects a hook that is not a function', () => {
+      const problems = problemsOf(() =>
+        loadManifest({ module: moduleWith({ startLink: 'nope' }), tools: [ListTasks] }),
+      );
+      expect(problems.join('\n')).toMatch(/startLink, if set, must be a function/);
+    });
   });
 
   it('reports multiple problems together in one error', () => {

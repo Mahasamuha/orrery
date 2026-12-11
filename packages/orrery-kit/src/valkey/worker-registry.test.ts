@@ -7,7 +7,12 @@ function setup() {
     get: vi.fn((k: string) => Promise.resolve(data.get(k))),
     set: vi.fn((k: string, v: string) => {
       data.set(k, v);
-      return Promise.resolve();
+      return Promise.resolve(true);
+    }),
+    getDel: vi.fn((k: string) => {
+      const v = data.get(k);
+      data.delete(k);
+      return Promise.resolve(v);
     }),
     del: vi.fn((k: string) => Promise.resolve(data.delete(k) ? 1 : 0)),
     ping: vi.fn(),

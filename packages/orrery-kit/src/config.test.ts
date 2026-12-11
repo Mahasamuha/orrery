@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ConfigError, parseRuntimeConfig } from './config.js';
+import { DEFAULT_LINK_FLOW_TTL_MS, DEFAULT_LINK_TTL_MS } from './limits.js';
 
 const available = ['tasks', 'calendar', 'my-mod'];
 
@@ -386,5 +387,49 @@ describe('parseRuntimeConfig edge cases', () => {
   it.each(['my_mod', 'Tasks', '1abc', '-x', 'a'.repeat(64)])('rejects module name %s', (name) => {
     const p = problemsFor({ ...base, ORRERY_MODULES: name }).join('\n');
     expect(p).toMatch(/ORRERY_MODULES: ".*" must match/);
+  });
+});
+
+describe('parseRuntimeConfig linking', () => {
+  it('defaults the TTLs and leaves the client id unset', () => {
+    const cfg = parseRuntimeConfig(base, available);
+    expect(cfg.linkClientId).toBeUndefined();
+    expect(cfg.linkTtlMs).toBe(DEFAULT_LINK_TTL_MS);
+    expect(cfg.linkFlowTtlMs).toBe(DEFAULT_LINK_FLOW_TTL_MS);
+  });
+
+  it('reads the client id (trimmed) and TTL overrides', () => {
+    const cfg = parseRuntimeConfig(
+      {
+        ...base,
+        ORRERY_LINK_CLIENT_ID: '  orrery-link  ',
+        ORRERY_LINK_TTL_MS: '1000',
+        ORRERY_LINK_FLOW_TTL_MS: '2147483647',
+      },
+      available,
+    );
+    expect(cfg).toMatchObject({
+      linkClientId: 'orrery-link',
+      linkTtlMs: 1000,
+      linkFlowTtlMs: 2_147_483_647,
+    });
+  });
+
+  it('treats a blank client id as unset', () => {
+    expect(
+      parseRuntimeConfig({ ...base, ORRERY_LINK_CLIENT_ID: '  ' }, available),
+    ).not.toHaveProperty('linkClientId');
+  });
+
+  it.each(['0', '-5', '1.5', 'abc', '2147483648'])('rejects TTL "%s"', (value) => {
+    const problems = problemsFor({
+      ...base,
+      ORRERY_LINK_TTL_MS: value,
+      ORRERY_LINK_FLOW_TTL_MS: value,
+    });
+    expect(problems).toEqual([
+      expect.stringContaining('ORRERY_LINK_TTL_MS must be an integer between 1 and 2147483647'),
+      expect.stringContaining('ORRERY_LINK_FLOW_TTL_MS must be an integer between 1 and'),
+    ]);
   });
 });

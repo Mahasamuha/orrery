@@ -2,15 +2,10 @@ import { loadManifest } from '../manifest.js';
 import type { ModuleManifest } from '../manifest.js';
 import { buildModuleServer } from '../server.js';
 import type { ModuleServer } from '../server.js';
-import type {
-  CredentialStore,
-  LinkStateSigner,
-  ModuleRuntimeConfig,
-  OrreryLogger,
-} from '../types.js';
+import type { CredentialStore, LinkIssuer, ModuleRuntimeConfig, OrreryLogger } from '../types.js';
 import { createCapturingLogger } from './capturing-logger.js';
 import { FakeCredentialStore } from './fake-credential-store.js';
-import { FakeLinkStateSigner } from './fake-link-signer.js';
+import { FakeLinkIssuer } from './fake-link-issuer.js';
 import { mcpHeaders, rpcBody, toOutcome } from './rpc.js';
 import type { RpcResponse, ToolOutcome } from './rpc.js';
 
@@ -27,7 +22,7 @@ export interface TestClientOptions {
   /** Default: `{ sub: 'test-user', scopes: <every scope the module declares> }`. */
   user?: TestUser;
   credentials?: CredentialStore;
-  linkSigner?: LinkStateSigner;
+  linkIssuer?: LinkIssuer;
   logger?: OrreryLogger;
   config?: Partial<ModuleRuntimeConfig>;
 }
@@ -39,7 +34,7 @@ export interface TestClient {
   /** Same server and stores, different identity. Closing either closes the shared server. */
   asUser(user: TestUser): TestClient;
   readonly credentials: CredentialStore;
-  readonly linkSigner: LinkStateSigner;
+  readonly linkIssuer: LinkIssuer;
   /** Capturing logger; receives the module's logs unless `opts.logger` was supplied. */
   readonly logs: ReturnType<typeof createCapturingLogger>;
   close(): Promise<void>;
@@ -61,7 +56,7 @@ export function createTestClient<B>(
   const allScopes = loaded.module.scopes.map((s) => s.name);
   const logs = createCapturingLogger();
   const credentials = opts.credentials ?? new FakeCredentialStore();
-  const linkSigner = opts.linkSigner ?? new FakeLinkStateSigner();
+  const linkIssuer = opts.linkIssuer ?? new FakeLinkIssuer();
 
   const config: ModuleRuntimeConfig = {
     name: loaded.module.name,
@@ -78,7 +73,7 @@ export function createTestClient<B>(
     asterismIssuer: 'https://asterism.test',
     log: opts.logger ?? logs.logger,
     credentials,
-    linkSigner,
+    linkIssuer,
   });
 
   let requestId = 0;
@@ -112,7 +107,7 @@ export function createTestClient<B>(
   function forUser(user: TestUser): TestClient {
     return {
       credentials,
-      linkSigner,
+      linkIssuer,
       logs,
       async callTool(name, args = {}) {
         const res = await rpc(user, 'tools/call', { name, arguments: args });

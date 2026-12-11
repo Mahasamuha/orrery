@@ -8,6 +8,7 @@ import { ConfigError } from './config.js';
 import { defineModule } from './manifest.js';
 import type { ModuleManifest } from './manifest.js';
 import { OrreryModule } from './module.js';
+import { FakeLinkStore } from './testing/fake-link-store.js';
 import { freePort } from './testing/http-test-server.js';
 import { mcpHeaders, rpcBody } from './testing/rpc.js';
 import { startOrrery } from './start.js';
@@ -16,6 +17,7 @@ import { OrreryTool } from './tool.js';
 import type { ModulePorts } from './valkey/module-ports.js';
 import type {
   BackendCredential,
+  LinkStep,
   OrreryLogger,
   ScopeDefinition,
   ToolContext,
@@ -39,6 +41,14 @@ function makeManifest(
     readonly scopes: readonly ScopeDefinition[] = [{ name: `${name}.read`, description: 'read' }];
     createBackendClient(credential: BackendCredential): unknown {
       return { secretLength: credential.secret.length };
+    }
+
+    override startLink(): Promise<LinkStep> {
+      return Promise.resolve({ redirect: 'https://backend.test/authorize' });
+    }
+
+    override completeLink(): Promise<BackendCredential> {
+      return Promise.resolve({ secret: 'linked' });
     }
   }
   class T extends OrreryTool<z.ZodObject<Record<string, never>>> {
@@ -386,7 +396,11 @@ describe('startOrrery Valkey ports', () => {
     env: Record<string, string>,
     modules: readonly string[],
   ): Record<string, string> {
-    const out: Record<string, string> = { ...env, ORRERY_VALKEY_URL: 'redis://valkey:6379' };
+    const out: Record<string, string> = {
+      ...env,
+      ORRERY_VALKEY_URL: 'redis://valkey:6379',
+      ORRERY_LINK_CLIENT_ID: 'orrery-link',
+    };
     for (const name of modules) {
       const prefix = `ORRERY_${name.toUpperCase()}_`;
       out[`${prefix}VALKEY_USER`] = name;
@@ -420,6 +434,7 @@ describe('startOrrery Valkey ports', () => {
         delete: () => Promise.resolve(),
       },
       registry,
+      linkStore: new FakeLinkStore(),
       close,
     };
     return { ports, registry, close };
@@ -537,6 +552,68 @@ describe('startOrrery Valkey ports', () => {
     expect(JSON.stringify(await alpha.json())).toContain('secret length 3 from alpha');
     const beta = await callPing(ports['beta'] ?? 0, 'beta', 'good');
     expect(JSON.stringify(await beta.json())).toContain('secret length 7 from beta');
+  });
+
+  it('requires ORRERY_LINK_CLIENT_ID before opening ports when a tool needs a credential', async () => {
+    const { env } = await setup(['alpha']);
+    const made = new Map([['alpha', fakePorts([], 'alpha')]]);
+    const open = fakeOpen(made);
+    const { ORRERY_LINK_CLIENT_ID: _drop, ...noClient } = valkeyEnv(env, ['alpha']);
+    const opts = baseOptions([makeManifest('alpha', { echoCredential: true })], noClient);
+    await expect(start({ ...withoutRegistry(opts), openPorts: open })).rejects.toThrow(
+      /ORRERY_LINK_CLIENT_ID is required/,
+    );
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('passes the link TTLs to openPorts and serves /link from the module link store', async () => {
+    const { env, ports } = await setup(['alpha']);
+    const made = new Map([['alpha', fakePorts([], 'alpha')]]);
+    const open = fakeOpen(made);
+    const opts = baseOptions([makeManifest('alpha', { echoCredential: true })], {
+      ...valkeyEnv(env, ['alpha']),
+      ORRERY_LINK_TTL_MS: '1111',
+      ORRERY_LINK_FLOW_TTL_MS: '2222',
+    });
+    await start({
+      ...withoutRegistry(opts),
+      openPorts: open,
+      linkVerifierFor: () => fakeVerifier(),
+      asterismClientFor: () => ({
+        authorizeUrl: () => Promise.resolve('https://asterism.test/authorize'),
+        exchangeCode: () => Promise.reject(new Error('unused')),
+      }),
+    });
+    expect(open.mock.calls[0]?.[3]).toMatchObject({ linkTtlMs: 1111, flowTtlMs: 2222 });
+    const res = await fetch(`${baseUrl(ports['alpha'] ?? 0)}/link?s=missing`);
+    expect(res.status).toBe(410);
+  });
+
+  it('answers 501 at /link without Valkey', async () => {
+    const { env, ports } = await setup(['alpha']);
+    const opts = baseOptions([makeManifest('alpha')], env);
+    await start(opts);
+    const res = await fetch(`${baseUrl(ports['alpha'] ?? 0)}/link`);
+    expect(res.status).toBe(501);
+  });
+
+  it('turns linking on without Valkey when linkStoreFor and a client id are given', async () => {
+    const { env, ports } = await setup(['alpha']);
+    const opts = baseOptions([makeManifest('alpha', { echoCredential: true })], {
+      ...env,
+      ORRERY_LINK_CLIENT_ID: 'orrery-link',
+    });
+    await start({
+      ...opts,
+      linkStoreFor: () => new FakeLinkStore(),
+      linkVerifierFor: () => fakeVerifier(),
+      asterismClientFor: () => ({
+        authorizeUrl: () => Promise.resolve('https://asterism.test/authorize'),
+        exchangeCode: () => Promise.reject(new Error('unused')),
+      }),
+    });
+    const res = await fetch(`${baseUrl(ports['alpha'] ?? 0)}/link?s=missing`);
+    expect(res.status).toBe(410);
   });
 
   it('prefers credentialStoreFor and workerRegistryFor overrides over ports', async () => {
@@ -1014,6 +1091,7 @@ describe('startOrrery startup aborts', () => {
           return Promise.resolve();
         },
       },
+      linkStore: new FakeLinkStore(),
       close: () => {
         events.push(`ports.close:${name}`);
         return Promise.resolve();
