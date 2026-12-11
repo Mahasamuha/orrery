@@ -10,18 +10,24 @@ import { OrreryModule } from '@mahasamuha/orrery-kit';
 import type { ModuleSettings } from '@mahasamuha/orrery-kit';
 
 export class MyModule extends OrreryModule {
-  // ...name, displayName, scopes, createBackendClient
+  readonly name = 'my-module';
+  // ...displayName, scopes, createBackendClient
 
   #baseUrl = '';
 
   override configure(settings: ModuleSettings): void {
-    // Reads ORRERY_TASKS_VIKUNJA_URL for a module named `tasks`.
-    this.#baseUrl = settings.require('VIKUNJA_URL');
+    // Reads ORRERY_MY_MODULE_BACKEND_URL.
+    this.#baseUrl = settings.require('BACKEND_URL');
   }
 }
 ```
 
-Keys are given without the prefix. The kit prepends `ORRERY_<NAME>_`, where `<NAME>` is the module name uppercased with every non-alphanumeric character replaced by `_` (module `my-mod` reads `ORRERY_MY_MOD_<key>`).
+Keys are given without the prefix. The kit prepends `ORRERY_<NAME>_`, where `<NAME>` comes from the module's `name` property (not the class name), uppercased with every non-alphanumeric character replaced by `_`. Module names are lowercase letters, digits and `-`, so in practice `-` becomes `_`:
+
+| Module `name` | Prefix              | `require('BACKEND_URL')` reads |
+| ------------- | ------------------- | ------------------------------ |
+| `tasks`       | `ORRERY_TASKS_`     | `ORRERY_TASKS_BACKEND_URL`     |
+| `my-module`   | `ORRERY_MY_MODULE_` | `ORRERY_MY_MODULE_BACKEND_URL` |
 
 ## get and require
 
