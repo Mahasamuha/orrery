@@ -3,3 +3,5 @@ coverage/
 pnpm-lock.yaml
 infra/dev/traefik.yml
 infra/dev/users.acl
+apps/docs/.astro/
+apps/docs/src/content/docs/api/

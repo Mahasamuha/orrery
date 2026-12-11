@@ -4,7 +4,18 @@ import tseslint from 'typescript-eslint';
 import prettier from 'eslint-config-prettier';
 
 export default tseslint.config(
-  { ignores: ['**/dist/**', '**/coverage/**', 'eslint.config.js', '**/vitest.config.ts'] },
+  {
+    ignores: [
+      '**/dist/**',
+      '**/coverage/**',
+      'eslint.config.js',
+      '**/vitest.config.ts',
+      // Docs site: Astro config and generated files (API reference, .astro types).
+      'apps/docs/astro.config.mjs',
+      'apps/docs/.astro/**',
+      'apps/docs/src/content/docs/api/**',
+    ],
+  },
   eslint.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   {

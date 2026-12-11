@@ -1,0 +1,60 @@
+// @ts-check
+import starlight from '@astrojs/starlight';
+import { defineConfig } from 'astro/config';
+import starlightLinksValidator from 'starlight-links-validator';
+import starlightTypeDoc, { typeDocSidebarGroup } from 'starlight-typedoc';
+
+// Published to GitHub Pages at https://mahasamuha.github.io/orrery/ (see .github/workflows/docs.yml).
+export default defineConfig({
+  site: 'https://mahasamuha.github.io',
+  base: '/orrery',
+  integrations: [
+    starlight({
+      title: 'Orrery SDK',
+      description: 'Writing Orrery modules with @mahasamuha/orrery-kit',
+      social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/Mahasamuha/orrery' }],
+      plugins: [
+        // Fails the build on broken internal links and anchors.
+        starlightLinksValidator(),
+        // API reference generated from the kit's JSDoc into src/content/docs/api (gitignored).
+        starlightTypeDoc({
+          entryPoints: [
+            '../../packages/orrery-kit/src/index.ts',
+            '../../packages/orrery-kit/src/testing/index.ts',
+          ],
+          tsconfig: '../../packages/orrery-kit/tsconfig.json',
+          output: 'api',
+          sidebar: { label: 'API reference', collapsed: true },
+          typeDoc: {
+            excludePrivate: true,
+            excludeInternal: true,
+            treatWarningsAsErrors: true,
+            // With two entry points the default README entry pages aren't generated.
+            entryFileName: 'index',
+          },
+        }),
+      ],
+      sidebar: [
+        { label: 'Overview', link: '/' },
+        {
+          label: 'Guide',
+          items: [
+            { label: 'Writing a module', slug: 'guide/modules' },
+            { label: 'Tools', slug: 'guide/tools' },
+            { label: 'Module settings', slug: 'guide/settings' },
+            { label: 'Linking accounts', slug: 'guide/linking' },
+            { label: 'Errors', slug: 'guide/errors' },
+            { label: 'Testing', slug: 'guide/testing' },
+            { label: 'Running a worker', slug: 'guide/running' },
+          ],
+        },
+        {
+          label: 'Modules',
+          items: [{ label: 'tasks (Vikunja)', slug: 'modules/tasks' }],
+        },
+        typeDocSidebarGroup,
+        { label: 'Working on these docs', slug: 'contributing' },
+      ],
+    }),
+  ],
+});

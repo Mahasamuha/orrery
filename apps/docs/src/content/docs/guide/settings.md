@@ -1,0 +1,107 @@
+---
+title: Module settings
+description: Reading module-specific configuration from ORRERY_<NAME>_* environment variables with configure(settings).
+---
+
+A module that needs its own configuration (a backend URL, a token lifetime) overrides `configure(settings)` on its `OrreryModule`. The kit calls it once per selected module during startup, before any port is bound or Valkey connection is opened. Read what you need, validate it, and keep it on the instance.
+
+```ts
+import { OrreryModule } from '@mahasamuha/orrery-kit';
+import type { ModuleSettings } from '@mahasamuha/orrery-kit';
+
+export class MyModule extends OrreryModule {
+  // ...name, displayName, scopes, createBackendClient
+
+  #baseUrl = '';
+
+  override configure(settings: ModuleSettings): void {
+    // Reads ORRERY_TASKS_VIKUNJA_URL for a module named `tasks`.
+    this.#baseUrl = settings.require('VIKUNJA_URL');
+  }
+}
+```
+
+Keys are given without the prefix. The kit prepends `ORRERY_<NAME>_`, where `<NAME>` is the module name uppercased with every non-alphanumeric character replaced by `_` (module `my-mod` reads `ORRERY_MY_MOD_<key>`).
+
+## get and require
+
+| Method         | Returns                                              | When the value is unset or empty                                         |
+| -------------- | ---------------------------------------------------- | ------------------------------------------------------------------------ |
+| `get(key)`     | The trimmed value, or `undefined`.                   | `undefined`.                                                             |
+| `require(key)` | The trimmed value, or `''` when missing (see below). | Records a config problem and returns `''` so `configure` can keep going. |
+
+- Values are trimmed. A value that is empty or only whitespace counts as unset.
+- `require` does not throw. It records `ORRERY_<NAME>_<key> is required by module <name>` and returns `''`, which lets one `configure` call surface several problems. Because of that, a `require`d value you go on to parse may be `''`; skip the parse in that case (the problem is already recorded).
+- Problem messages name the variable, never its value. Keep that property in your own messages: a setting can be a secret.
+
+## Key rules
+
+- A key must match `[A-Z][A-Z0-9_]*`.
+- The kit reads some per-module variables itself. These keys are reserved: `PORT`, `HOST`, `PUBLIC_URL`, `MCP_PATH`, `AUDIENCE`, `SEAL_KEY_FILE`, and anything starting with `VALKEY_`.
+- `get` and `require` throw a plain `Error` for an invalid or reserved key. That is a programming error in the module, not a deployment problem. It is reported like any other throw from `configure` (below).
+
+## How problems are reported
+
+`startOrrery` runs `configure` for every selected module and collects the outcome before deciding anything:
+
+- Each `require` miss becomes one problem.
+- A throw from `configure` becomes one problem, `module <name>: configure failed: <message>`. The first thrown value is kept as the `cause` of the resulting error.
+- If any problem was recorded, startup rejects with a single [`ConfigError`](/orrery/api/mahasamuha/orrery-kit/classes/configerror/) whose `problems` array lists them all, across all modules.
+
+This happens after the kit's own configuration (ports, public URLs, Valkey, timeouts) has validated and every selected manifest has loaded. If the kit's own variables are wrong, you see those problems first and never reach `configure`. See [Running a worker](/orrery/guide/running/#startup-order) for the full order.
+
+## Reporting several invalid values at once
+
+`configure` can only throw once, but an operator fixing a deployment wants every wrong value in one pass. The tasks module collects problems from each parser and throws a single `Error` at the end:
+
+```ts
+override configure(settings: ModuleSettings): void {
+  const rawUrl = settings.require('VIKUNJA_URL');
+  const ttlRaw = settings.get('TOKEN_TTL_DAYS');
+  const problems: string[] = [];
+
+  // Run a parser; on failure record its message and return a fallback.
+  const attempt = <T>(fn: () => T, fallback: T): T => {
+    try {
+      return fn();
+    } catch (err) {
+      problems.push(err instanceof Error ? err.message : String(err));
+      return fallback;
+    }
+  };
+
+  const ttlDays = attempt(() => parseTtlDays(ttlRaw), 90);
+  // require() returned '' for a missing URL and already recorded that problem; skip parsing.
+  const baseUrl = rawUrl === '' ? '' : attempt(() => parseBaseUrl(rawUrl), '');
+
+  if (problems.length > 0) throw new Error(problems.join('; '));
+
+  this.#baseUrl = baseUrl;
+  this.#ttlDays = ttlDays;
+}
+```
+
+The thrown message then appears as one `module tasks: configure failed: ...` problem next to any `require` misses. Do not `return` early on the first bad value, and do not assign fields before the final check: a half-configured module should never be left behind.
+
+## Testing settings
+
+Pass `settings` (keys without the prefix) to [`createTestClient`](/orrery/api/mahasamuha/orrery-kit/testing/functions/createtestclient/) or [`createHttpTestServer`](/orrery/api/mahasamuha/orrery-kit/testing/functions/createhttptestserver/). The harness runs the same `configure` path as `startOrrery`, so a missing required setting or a throw from `configure` raises `ConfigError`. `createTestClient` throws synchronously; `createHttpTestServer` rejects.
+
+```ts
+import { ConfigError } from '@mahasamuha/orrery-kit';
+import { createTestClient } from '@mahasamuha/orrery-kit/testing';
+
+const client = createTestClient(manifest, {
+  settings: { VIKUNJA_URL: 'https://vk.example.com', VIKUNJA_OIDC_PROVIDER: 'authentik' },
+});
+
+// A missing required setting:
+try {
+  createTestClient(manifest, { settings: {} });
+} catch (err) {
+  if (err instanceof ConfigError) console.log(err.problems);
+  // ['ORRERY_TASKS_VIKUNJA_URL is required by module tasks', ...]
+}
+```
+
+To exercise `configure` without building a server, call [`createModuleSettings`](/orrery/api/mahasamuha/orrery-kit/functions/createmodulesettings/) with a lookup over a plain object and read the recorded `problems`; the tasks tests do this. See [Testing](/orrery/guide/testing/).
