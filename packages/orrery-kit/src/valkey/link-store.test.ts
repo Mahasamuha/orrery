@@ -166,6 +166,7 @@ describe('link flow', () => {
   const backend: LinkFlow = {
     phase: 'backend',
     sub: 'u1',
+    backendState: 'bs',
     claims: { email: 'a@b.c' },
     scratch: { verifier: 'x' },
   };
@@ -202,10 +203,19 @@ describe('link flow', () => {
       'identity oauthState not a string',
       { v: 1, phase: 'identity', sub: 's', oauthState: 1, pkceVerifier: 'b' },
     ],
-    ['backend missing claims', { v: 1, phase: 'backend', sub: 's' }],
-    ['backend claims array', { v: 1, phase: 'backend', sub: 's', claims: [] }],
-    ['backend claims null', { v: 1, phase: 'backend', sub: 's', claims: null }],
-    ['sub missing', { v: 1, phase: 'backend', claims: {} }],
+    ['backend missing claims', { v: 1, phase: 'backend', sub: 's', backendState: 'b' }],
+    ['backend claims array', { v: 1, phase: 'backend', sub: 's', backendState: 'b', claims: [] }],
+    ['backend claims null', { v: 1, phase: 'backend', sub: 's', backendState: 'b', claims: null }],
+    ['backend missing backendState', { v: 1, phase: 'backend', sub: 's', claims: {} }],
+    [
+      'backend empty backendState',
+      { v: 1, phase: 'backend', sub: 's', backendState: '', claims: {} },
+    ],
+    [
+      'backend non-string backendState',
+      { v: 1, phase: 'backend', sub: 's', backendState: 1, claims: {} },
+    ],
+    ['sub missing', { v: 1, phase: 'backend', backendState: 'b', claims: {} }],
   ])('throws on stored flow: %s', async (_name, record) => {
     const { store, data } = make();
     data.set(linkFlowKey('tasks', ID_A), JSON.stringify(record));

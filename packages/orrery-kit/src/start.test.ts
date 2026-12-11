@@ -580,7 +580,6 @@ describe('startOrrery Valkey ports', () => {
       openPorts: open,
       linkVerifierFor: () => fakeVerifier(),
       asterismClientFor: () => ({
-        authorizeOrigin: () => Promise.resolve('https://asterism.test'),
         authorizeUrl: () => Promise.resolve('https://asterism.test/authorize'),
         exchangeCode: () => Promise.reject(new Error('unused')),
       }),
@@ -609,7 +608,6 @@ describe('startOrrery Valkey ports', () => {
       linkStoreFor: () => new FakeLinkStore(),
       linkVerifierFor: () => fakeVerifier(),
       asterismClientFor: () => ({
-        authorizeOrigin: () => Promise.resolve('https://asterism.test'),
         authorizeUrl: () => Promise.resolve('https://asterism.test/authorize'),
         exchangeCode: () => Promise.reject(new Error('unused')),
       }),

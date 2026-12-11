@@ -35,7 +35,7 @@ class LinkModule extends OrreryModule<{ whoami(): string }> {
   override startLink(ctx: LinkStartContext): Promise<LinkStep> {
     ctx.saveScratch({ nonce: 'n-1' });
     return Promise.resolve({
-      redirect: `https://backend.test/authorize?state=${encodeURIComponent('backend-state')}&redirect_uri=${encodeURIComponent(ctx.callbackUrl)}`,
+      redirect: `https://backend.test/authorize?state=${encodeURIComponent(ctx.state)}&redirect_uri=${encodeURIComponent(ctx.callbackUrl)}`,
     });
   }
 
@@ -79,7 +79,6 @@ async function setup(): Promise<Harness> {
   const authorizeCalls: URL[] = [];
   const ref: { server?: HttpTestServer } = {};
   const asterism: AsterismClient = {
-    authorizeOrigin: () => Promise.resolve('https://asterism.test'),
     authorizeUrl: (params) => {
       const url = new URL('https://asterism.test/authorize');
       for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v as string);
@@ -176,11 +175,15 @@ describe('/link over HTTP', () => {
     );
     expect(page.status).toBe(200);
     expect(page.body).toContain('Backend');
+    // The Continue POST must carry a real Origin and may follow redirects to any origin.
+    expect(header(page, 'referrer-policy')).toBe('same-origin');
+    expect(header(page, 'content-security-policy')).not.toContain('form-action');
+    expect(header(start, 'referrer-policy')).toBe('no-referrer');
     expect(start.status).toBe(303);
     expect(authorize.origin).toBe('https://asterism.test');
     expect(authorize.searchParams.has('scope')).toBe(false);
     expect(authorize.searchParams.get('redirectUri')).toBe(`${ORIGIN}/link/callback/identity`);
-    expect(flowCookie).toMatch(/^__Host-orrery-link=/);
+    expect(flowCookie).toMatch(/^__Host-orrery-link-fake=/);
 
     expect(identity.status).toBe(303);
     const backendUrl = new URL(header(identity, 'location'));
@@ -189,8 +192,10 @@ describe('/link over HTTP', () => {
     const backendCookie = cookieFrom(identity);
     expect(backendCookie).not.toBe(flowCookie);
 
+    const backendState = backendUrl.searchParams.get('state') ?? '';
+    expect(backendState).toMatch(/^[A-Za-z0-9_-]{43}$/);
     const done = await req(h, {
-      path: '/link/callback/backend?code=abc',
+      path: `/link/callback/backend?code=abc&state=${backendState}`,
       headers: { cookie: backendCookie },
     });
     expect(done.status).toBe(200);
@@ -211,7 +216,7 @@ describe('/link over HTTP', () => {
     });
     expect(replayIdentity.status).toBe(400);
     const replayBackend = await req(h, {
-      path: '/link/callback/backend?code=abc',
+      path: `/link/callback/backend?code=abc&state=${backendState}`,
       headers: { cookie: backendCookie },
     });
     expect(replayBackend.status).toBe(400);
@@ -256,6 +261,20 @@ describe('/link over HTTP', () => {
       expect((await startPost(h, stateId)).status).toBe(303);
     },
   );
+
+  it('refuses a start POST with Origin: null', { timeout: 15_000 }, async () => {
+    const h = await setup();
+    const linkUrl = linkUrlIn((await callWho(h)).text);
+    const stateId = linkUrl.searchParams.get('s') as string;
+    const res = await req(h, {
+      method: 'POST',
+      path: '/link/start',
+      headers: { origin: 'null', 'content-type': 'application/x-www-form-urlencoded' },
+      body: `s=${stateId}`,
+    });
+    expect(res.status).toBe(400);
+    expect((await startPost(h, stateId)).status).toBe(303);
+  });
 
   it('serves 501 at /link when linking is not configured', { timeout: 15_000 }, async () => {
     const server = await createHttpTestServer(manifest);

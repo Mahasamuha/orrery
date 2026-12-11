@@ -60,7 +60,7 @@ const SCRUBBERS: readonly [RegExp, string][] = [
   // Bare JWTs (header.payload.signature) outside an Authorization header.
   [/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, REDACTED],
   [new RegExp(`([?&](?:${SECRET_PARAMS})=)[^&#\\s"']*`, 'gi'), `$1${REDACTED}`],
-  [/(\b__Host-orrery-link=)[^;\s,"']*/g, `$1${REDACTED}`],
+  [/(\b__Host-orrery-link(?:-[a-z0-9-]+)?=)[^;\s,"']*/g, `$1${REDACTED}`],
   [/(\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@?#]*:)[^\s/@?#]*@/gi, `$1${REDACTED}@`],
 ];
 

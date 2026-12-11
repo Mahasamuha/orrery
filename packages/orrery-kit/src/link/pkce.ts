@@ -7,9 +7,9 @@ export interface Pkce {
   readonly challenge: string;
 }
 
-/** `bytes` random bytes as an unpadded base64url string. */
-export function randomToken(bytes = 32): string {
-  return randomBytes(bytes).toString('base64url');
+/** 32 random bytes as an unpadded base64url string (43 chars). */
+export function randomToken(): string {
+  return randomBytes(32).toString('base64url');
 }
 
 export function challengeFor(verifier: string): string {
@@ -17,6 +17,6 @@ export function challengeFor(verifier: string): string {
 }
 
 export function generatePkce(): Pkce {
-  const verifier = randomToken(32);
+  const verifier = randomToken();
   return { verifier, challenge: challengeFor(verifier) };
 }

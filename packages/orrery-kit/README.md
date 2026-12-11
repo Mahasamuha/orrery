@@ -22,7 +22,7 @@ Process-wide:
 | `ORRERY_SHUTDOWN_TIMEOUT_MS` | no          | `30000`                     | Hard deadline for the whole shutdown; remaining cleanup is abandoned and logged, and a signal-initiated stop then exits the process. At most 2147483647.                        |
 | `ORRERY_LINK_CLIENT_ID`      | conditional | -                           | Asterism client id of the "Orrery link" client. Required when Valkey is configured and a module has credential tools.                                                           |
 | `ORRERY_LINK_TTL_MS`         | no          | `900000`                    | Lifetime of the link state id carried in a tool error. Integer > 0 and at most 2147483647.                                                                                      |
-| `ORRERY_LINK_FLOW_TTL_MS`    | no          | `600000`                    | Lifetime of an in-progress link flow (start to backend callback). Integer > 0 and at most 2147483647.                                                                           |
+| `ORRERY_LINK_FLOW_TTL_MS`    | no          | `600000`                    | Lifetime of each phase of a link flow (identity step, backend step), not of the whole flow. Integer > 0 and at most 2147483647.                                                 |
 | `MCP_TRANSPORT`              | no          | unset                       | Read from the real process environment by fastmcp. Must be unset or `http`; anything else aborts startup.                                                                       |
 
 Per module:
@@ -51,7 +51,7 @@ Each module server listens on its own port:
 
 - `<MCP_PATH>` (default `/mcp`): MCP over stateless HTTP. Bearer token required; Host and Origin must match the public hostname. The Origin check is hostname-only (fastmcp), so an Origin on a different port of the same host passes it; the bearer token is still required.
 - `/health`: liveness probe, no auth.
-- `/link`, `/link/start`, `/link/callback/identity`, `/link/callback/backend`: account linking, see [Linking](#linking). `501` when Valkey is not configured.
+- `/link`, `/link/start`, `/link/callback/identity`, `/link/callback/backend`: account linking, see [Linking](#linking). Only `GET /link` answers `501` when linking is not configured (no Valkey and no test store, or no `ORRERY_LINK_CLIENT_ID`); the other `/link` paths return `404` then.
 - RFC 9728 protected-resource metadata: served by fastmcp's auth provider (names in `scopes_supported`). The edge app serves the public metadata.
 
 ## Linking
@@ -67,15 +67,26 @@ A module implements:
 - `backendName`: shown on the interstitial ("Link your <backendName> account...").
 - `startLink(ctx)`: send the browser to the backend's own flow. It must return to `ctx.callbackUrl`.
 - `completeLink(ctx)`: turn the backend callback into a credential. Where the backend exposes it, check the backend account belongs to `ctx.user`; the kit cannot enforce that.
-- `revoke(credential)` (optional): revoke at the backend when a credential is removed.
+- `revoke(credential, ctx)` (optional): revoke the old credential at the backend. It runs only when a re-link replaces an existing credential (not on removal), gets `ctx.signal` and `ctx.log`, and is bounded by the hook timeout.
 
 Routes: `GET /link`, `POST /link/start`, `GET /link/callback/identity`, `GET /link/callback/backend`.
 
 Deployment requirements:
 
-- Valkey. Without `ORRERY_VALKEY_URL` linking is off: `/link` answers `501` and link errors render without a URL.
+- Valkey. Without `ORRERY_VALKEY_URL` (or `ORRERY_LINK_CLIENT_ID`) linking is off: `GET /link` answers `501` and link errors render without a URL.
 - An Asterism static client named "Orrery link": public, PKCE. Its redirect URIs must include each module's `https://<host>/link/callback/identity`; the worker logs the exact URI at startup. Set its id as `ORRERY_LINK_CLIENT_ID`.
 - The module's Valkey ACL needs `+getdel` (state ids and flows are consumed atomically).
+- Proxy access logs record `/link?s=` and the callback query strings (single-use ids, OAuth codes). Filter query strings on `/link*` where you can.
+
+### Linking details
+
+- Status codes: `410` expired or already-used link; `400` bad request or a cookie/state mismatch; `403` signed in as a different account than the link was issued for; `405` wrong method; `500` with a `ref` for internal errors.
+- Flow cookie: `__Host-orrery-link-<module>`, `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`, `Max-Age` equal to the flow TTL.
+- `POST /link/start` requires a same-origin form post (`application/x-www-form-urlencoded`, at most 2048 bytes).
+- Backend leg `state`: the kit generates it and passes it as `ctx.state` to `startLink`. The module must send it to the backend as the OAuth `state`; the kit verifies it on `/link/callback/backend`.
+- Hooks (`startLink`, `completeLink`, `revoke`) are bounded by a 30 s timeout, exposed as `ctx.signal`.
+- `saveScratch` accepts at most 4 KB of JSON. Do not keep long-lived secrets there: flow records are stored unsealed in Valkey for the flow TTL.
+- Trust assumption: all modules share one public link client, so Asterism does not stop a compromised module from requesting another module's audience. The user would see that on the consent screen.
 
 ## orrery-keygen
 
@@ -91,4 +102,5 @@ Installed as the `orrery-keygen` bin. Prints an X25519 seal private key (base64)
 
 - `createTestClient(manifest, opts)`: in-memory client against the real server, boundary and scope filtering. Auth is bypassed; identity comes from `asUser({ sub, scopes, ... })`.
 - `createHttpTestServer(manifest, opts)`: real listener on 127.0.0.1 with the real auth path and `createFakeVerifier` standing in for JWKS. Returns `{ url, issue(), callTool(name, args, { token, headers }), request(), close() }`. Use it to test token, scope, Host and Origin handling.
-- Fakes: `createFakeVerifier`, `FakeCredentialStore`, `FakeLinkIssuer`, `fakeBackend`, `createCapturingLogger`.
+- `createHttpTestServer(manifest, { link })` also serves the `/link` routes against a `FakeLinkStore` (exposed as `server.linkStore`) and a fake `AsterismClient`.
+- Fakes: `createFakeVerifier`, `FakeCredentialStore`, `FakeLinkIssuer`, `FakeLinkStore`, `fakeBackend`, `createCapturingLogger`.

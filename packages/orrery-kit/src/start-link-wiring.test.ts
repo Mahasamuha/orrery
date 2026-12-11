@@ -1,0 +1,229 @@
+import { TokenValidationError } from '@mahasamuha/asterism-verify';
+import type { Principal, Verifier } from '@mahasamuha/asterism-verify';
+import { createVerifier } from '@mahasamuha/asterism-verify';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+import { createAsterismAuth } from './auth/asterism.js';
+import { createAsterismClient } from './link/asterism-client.js';
+import { defineModule } from './manifest.js';
+import type { ModuleManifest } from './manifest.js';
+import { OrreryModule } from './module.js';
+import { startOrrery } from './start.js';
+import type { RunningOrrery, StartOptions } from './start.js';
+import { FakeLinkStore } from './testing/fake-link-store.js';
+import { freePort } from './testing/http-test-server.js';
+import { mcpHeaders, rpcBody } from './testing/rpc.js';
+import { OrreryTool } from './tool.js';
+import type {
+  BackendCredential,
+  LinkStep,
+  OrreryLogger,
+  ScopeDefinition,
+  ToolContext,
+} from './types.js';
+import { ValkeyLinkStore } from './valkey/link-store.js';
+import type { KvClient } from './valkey/kv.js';
+
+// Only the two factories whose arguments are under test are replaced; the real
+// TokenValidationError stays so the auth adapter's instanceof checks keep working.
+vi.mock('@mahasamuha/asterism-verify', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  createVerifier: vi.fn(),
+}));
+vi.mock('./link/asterism-client.js', () => ({ createAsterismClient: vi.fn() }));
+
+const ISSUER = 'https://asterism.example.test';
+
+function manifestFor(name: string, needsCredential: boolean): ModuleManifest {
+  class M extends OrreryModule {
+    readonly name = name;
+    readonly displayName = name.toUpperCase();
+    readonly scopes: readonly ScopeDefinition[] = [{ name: `${name}.read`, description: 'read' }];
+    createBackendClient(credential: BackendCredential): unknown {
+      return { secretLength: credential.secret.length };
+    }
+
+    override startLink(): Promise<LinkStep> {
+      return Promise.resolve({ redirect: 'https://backend.test/authorize' });
+    }
+
+    override completeLink(): Promise<BackendCredential> {
+      return Promise.resolve({ secret: 'linked' });
+    }
+  }
+  class T extends OrreryTool<z.ZodObject<Record<string, never>>> {
+    readonly name = `${name}_ping`;
+    readonly description = 'ping';
+    readonly input = z.object({});
+    readonly requiredScopes = [`${name}.read`];
+    override readonly needsCredential = needsCredential;
+    async execute(_input: unknown, ctx: ToolContext<{ secretLength: number }>): Promise<unknown> {
+      if (!needsCredential) return 'pong';
+      const backend = await ctx.backend();
+      return `secret length ${String(backend.secretLength)}`;
+    }
+  }
+  return defineModule({ module: M, tools: [T] });
+}
+
+const logger: OrreryLogger = {
+  debug: vi.fn(),
+  info: vi.fn(),
+  warn: vi.fn(),
+  error: vi.fn(),
+  child: () => logger,
+};
+
+const principal: Principal = {
+  subject: 'user-1',
+  clientId: 'client-1',
+  scopes: ['alpha.read'],
+  expiresAt: new Date(Date.now() + 3_600_000),
+  claims: {},
+};
+
+function goodVerifier(): Verifier {
+  return {
+    verify: (token: string) =>
+      token === 'good'
+        ? Promise.resolve(principal)
+        : Promise.reject(new TokenValidationError('invalid_signature', 'bad')),
+  };
+}
+
+function memoryKv(): KvClient {
+  const data = new Map<string, string>();
+  return {
+    get: (k) => Promise.resolve(data.get(k)),
+    set: (k, v, opts) => {
+      if (opts?.nx === true && data.has(k)) return Promise.resolve(false);
+      data.set(k, v);
+      return Promise.resolve(true);
+    },
+    getDel: (k) => {
+      const v = data.get(k);
+      data.delete(k);
+      return Promise.resolve(v);
+    },
+    del: (k) => Promise.resolve(data.delete(k) ? 1 : 0),
+    ping: () => Promise.resolve(),
+    close: () => Promise.resolve(),
+  };
+}
+
+async function baseEnv(): Promise<{ env: Record<string, string>; port: number }> {
+  const port = await freePort();
+  return {
+    port,
+    env: {
+      ORRERY_MODULES: 'alpha',
+      ORRERY_ASTERISM_ISSUER: ISSUER,
+      ORRERY_ADVERTISE_HOST: 'worker.test',
+      ORRERY_WORKER_ID: 'w1',
+      ORRERY_ALPHA_PORT: String(port),
+      ORRERY_ALPHA_HOST: '127.0.0.1',
+      ORRERY_ALPHA_PUBLIC_URL: `http://localhost:${String(port)}`,
+    },
+  };
+}
+
+function options(manifest: ModuleManifest, env: Record<string, string>): StartOptions {
+  return {
+    available: [manifest],
+    env,
+    logger,
+    installSignalHandlers: false,
+    drainMs: 0,
+    authFor: (config) =>
+      createAsterismAuth({
+        issuer: ISSUER,
+        audience: config.audience,
+        publicUrl: config.publicUrl,
+        scopesSupported: ['alpha.read'],
+        verifier: goodVerifier(),
+      }),
+  };
+}
+
+const started: RunningOrrery[] = [];
+
+async function start(opts: StartOptions): Promise<RunningOrrery> {
+  const orrery = await startOrrery(opts);
+  started.push(orrery);
+  return orrery;
+}
+
+afterEach(async () => {
+  await Promise.all(started.splice(0).map((o) => o.stop()));
+  vi.mocked(createVerifier).mockReset();
+  vi.mocked(createAsterismClient).mockReset();
+});
+
+describe('startOrrery link defaults', () => {
+  it('builds the link verifier and Asterism client from the issuer and module audience', async () => {
+    vi.mocked(createVerifier).mockReturnValue(goodVerifier());
+    const { env, port } = await baseEnv();
+    await start({
+      ...options(manifestFor('alpha', true), { ...env, ORRERY_LINK_CLIENT_ID: 'orrery-link' }),
+      linkStoreFor: () => new FakeLinkStore(),
+    });
+    expect(createVerifier).toHaveBeenCalledTimes(1);
+    expect(createVerifier).toHaveBeenCalledWith({
+      issuer: ISSUER,
+      audience: `http://localhost:${String(port)}/mcp`,
+    });
+    expect(createAsterismClient).toHaveBeenCalledTimes(1);
+    expect(createAsterismClient).toHaveBeenCalledWith({ issuer: ISSUER });
+  });
+});
+
+describe('startOrrery link issuer wiring', () => {
+  it('puts a peekable <publicOrigin>/link?s=<id> in the credential-missing tool error', async () => {
+    const { env, port } = await baseEnv();
+    const store = new ValkeyLinkStore({
+      kv: memoryKv(),
+      module: 'alpha',
+      linkTtlMs: 60_000,
+      flowTtlMs: 60_000,
+    });
+    vi.mocked(createVerifier).mockReturnValue(goodVerifier());
+    await start({
+      ...options(manifestFor('alpha', true), { ...env, ORRERY_LINK_CLIENT_ID: 'orrery-link' }),
+      linkStoreFor: () => store,
+      credentialStoreFor: () => ({
+        get: () => Promise.resolve(undefined),
+        put: () => Promise.resolve(),
+        delete: () => Promise.resolve(),
+      }),
+    });
+    const params = { name: 'alpha_ping', arguments: {} };
+    const res = await fetch(`http://localhost:${String(port)}/mcp`, {
+      method: 'POST',
+      headers: { ...mcpHeaders('tools/call', params), authorization: 'Bearer good' },
+      body: rpcBody(1, 'tools/call', params),
+    });
+    const text = JSON.stringify(await res.json());
+    const match = new RegExp(
+      `http://localhost:${String(port)}/link\\?s=([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])`,
+    ).exec(text);
+    expect(match).not.toBeNull();
+    expect((await store.peekLinkState(match?.[1] ?? ''))?.sub).toBe('user-1');
+  });
+});
+
+describe('startOrrery ORRERY_LINK_CLIENT_ID rule (converse)', () => {
+  it('does not require a client id when no selected module has credential tools', async () => {
+    const { env } = await baseEnv();
+    await expect(
+      start({
+        ...options(manifestFor('alpha', false), env),
+        linkStoreFor: () => new FakeLinkStore(),
+      }),
+    ).resolves.toBeDefined();
+  });
+
+  it('does not require a client id when there is neither Valkey nor linkStoreFor', async () => {
+    const { env } = await baseEnv();
+    await expect(start(options(manifestFor('alpha', true), env))).resolves.toBeDefined();
+  });
+});

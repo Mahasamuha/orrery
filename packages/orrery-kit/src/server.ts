@@ -10,7 +10,7 @@ import { createAsterismAuth } from './auth/asterism.js';
 import { createToolHandler } from './boundary.js';
 import type { BoundaryDeps, BoundaryTool } from './boundary.js';
 import type { AsterismClient } from './link/asterism-client.js';
-import { createLinkRoutes } from './link/routes.js';
+import { createLinkRoutes, identityCallbackUrl } from './link/routes.js';
 import type { LoadedModule } from './manifest.js';
 import { createInvalidParamsMiddleware } from './middleware/invalid-params.js';
 import { createSafetyNetMiddleware } from './middleware/safety-net.js';
@@ -150,7 +150,7 @@ export function buildModuleServer<B>(
     }
     // Operators register this redirect URI with Asterism for the link client.
     log.info(
-      { redirectUri: `${new URL(config.publicUrl).origin}/link/callback/identity` },
+      { redirectUri: identityCallbackUrl(config.publicUrl) },
       'linking enabled: register this identity redirect URI in Asterism',
     );
   } else {

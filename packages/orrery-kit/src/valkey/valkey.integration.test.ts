@@ -260,6 +260,7 @@ describe.skipIf(!process.env['ORRERY_IT_VALKEY_URL'])('Valkey integration', () =
       const flow = {
         phase: 'backend',
         sub: `it-${RUN}-flow`,
+        backendState: 'bs',
         claims: { email: 'a@example.com' },
         scratch: { n: 1 },
       } as const;

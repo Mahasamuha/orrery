@@ -1,4 +1,5 @@
 import { unseal, seal } from '../crypto/seal.js';
+import { isPlainObject } from '../guards.js';
 import type { SealKeyPair } from '../crypto/types.js';
 import type { BackendCredential, CredentialStore, OrreryLogger } from '../types.js';
 import type { KvClient } from './kv.js';
@@ -31,12 +32,6 @@ interface Stored {
   secret: string;
   expiresAt?: string;
   metadata?: Record<string, unknown>;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const proto: unknown = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
 }
 
 /** Strict shape check. Throws messages that never include values. */

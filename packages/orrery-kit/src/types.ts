@@ -87,7 +87,10 @@ export interface LinkState {
   readonly createdAt: number;
 }
 
-/** In-progress `/link` flow. Each phase is a separate single-use record with a fresh id. */
+/**
+ * In-progress `/link` flow. Each phase is a separate single-use record with a fresh id, and each
+ * record lives for the flow TTL (`ORRERY_LINK_FLOW_TTL_MS`), counted from its own creation.
+ */
 export type LinkFlow =
   | {
       /** Waiting for the Asterism identity callback. */
@@ -103,6 +106,8 @@ export type LinkFlow =
       readonly sub: string;
       /** Claims from the identity token (what Asterism releases to this resource). */
       readonly claims: Readonly<Record<string, unknown>>;
+      /** OAuth `state` the kit generated for the backend leg; the callback's `state` must equal it. */
+      readonly backendState: string;
       /** Whatever the module's startLink saved, for completeLink. */
       readonly scratch?: unknown;
     };
@@ -166,17 +171,27 @@ export interface ToolAnnotations {
 // ---------------------------------------------------------------------------
 
 export interface LinkStartContext {
-  /** `sub` from the link state; claims from the Asterism identity token. */
+  /**
+   * `sub` from the link state; claims from the Asterism identity token. `clientId` is undefined
+   * and `scopes` is empty: the identity token is scopeless by design.
+   */
   readonly user: OrreryUser;
   /** `https://<host>/link/callback/backend`: where the backend must send the browser back. */
   readonly callbackUrl: string;
-  /** Saves a JSON value on the flow for completeLink (e.g. a PKCE verifier). At most 4 KB. */
+  /** Send this as the backend's OAuth `state`; the kit checks it on the callback. */
+  readonly state: string;
+  /**
+   * Saves a JSON value on the flow for completeLink (e.g. a PKCE verifier). At most 4096 bytes of
+   * JSON; it is stored as JSON, so completeLink sees the round-tripped value (a Date arrives as a
+   * string). Throws if the value is not serialisable or too large.
+   */
   saveScratch(value: unknown): void;
   readonly log: OrreryLogger;
   readonly signal: AbortSignal;
 }
 
 export interface LinkCompleteContext {
+  /** As in {@link LinkStartContext.user}: `clientId` is undefined and `scopes` is empty. */
   readonly user: OrreryUser;
   readonly callbackUrl: string;
   /** Query parameters of the backend callback. */
@@ -242,7 +257,7 @@ export interface OrreryRuntimeConfig {
   readonly linkClientId?: string;
   /** ORRERY_LINK_TTL_MS: how long a link URL stays valid. Default 900000. */
   readonly linkTtlMs: number;
-  /** ORRERY_LINK_FLOW_TTL_MS: lifetime of one in-progress link flow and its cookie. Default 600000. */
+  /** ORRERY_LINK_FLOW_TTL_MS: lifetime of each flow record (one per phase) and its cookie. Default 600000. */
   readonly linkFlowTtlMs: number;
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
   /** ORRERY_SHUTDOWN_DRAIN_MS: wait after deregistering so the router stops sending traffic. Default 3000. */

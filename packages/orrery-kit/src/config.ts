@@ -1,5 +1,5 @@
 import { MODULE_NAME_RE } from './names.js';
-import { DEFAULT_LINK_FLOW_TTL_MS, DEFAULT_LINK_TTL_MS } from './valkey/link-store.js';
+import { DEFAULT_LINK_FLOW_TTL_MS, DEFAULT_LINK_TTL_MS, MAX_TIMER_MS } from './limits.js';
 import type { ModuleRuntimeConfig, ModuleValkeyConfig, OrreryRuntimeConfig } from './types.js';
 
 export class ConfigError extends Error {
@@ -40,8 +40,7 @@ function parseNonNegativeInt(env: Env, key: string, fallback: number, problems: 
   return Number(raw);
 }
 
-/** The largest delay setTimeout honours; larger values are clamped to 1 ms. */
-export const MAX_TIMER_MS = 2_147_483_647;
+export { MAX_TIMER_MS };
 
 /** Problems with a drain/timeout pair: 0 <= drain < timeout <= MAX_TIMER_MS. */
 export function validateShutdownTimings(

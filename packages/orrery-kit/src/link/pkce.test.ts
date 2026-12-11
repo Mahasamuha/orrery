@@ -18,4 +18,8 @@ describe('pkce', () => {
     expect(generatePkce().verifier).not.toBe(generatePkce().verifier);
     expect(randomToken()).not.toBe(randomToken());
   });
+
+  it('randomToken is 32 bytes of base64url', () => {
+    expect(randomToken()).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
 });

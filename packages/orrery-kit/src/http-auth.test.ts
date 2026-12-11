@@ -7,6 +7,7 @@ import { OrreryModule } from './module.js';
 import { buildModuleServer } from './server.js';
 import type { HttpResponse, HttpTestServer } from './testing/index.js';
 import { freePort, rawRequest } from './testing/http-test-server.js';
+import { mcpHeaders, rpcBody } from './testing/rpc.js';
 import {
   FakeCredentialStore,
   FakeLinkIssuer,
@@ -223,6 +224,27 @@ describe('HTTP auth with the fake verifier', () => {
       message: 'Missing required scope: "fake.write"',
     });
     expect(executed).not.toHaveBeenCalled();
+  });
+
+  it('lets a token with no scopes call nothing and list nothing', async () => {
+    const s = await start();
+    const token = s.issue({ sub: 'u1', scopes: [] });
+    for (const name of ['who', 'write']) {
+      const res = await s.callTool(name, {}, { token });
+      expect(res.outcome?.kind).toBe('protocol-error');
+    }
+    expect(executed).not.toHaveBeenCalled();
+
+    const params = {};
+    const list = await s.request({
+      method: 'POST',
+      path: '/mcp',
+      headers: { ...mcpHeaders('tools/list', params), authorization: `Bearer ${token}` },
+      body: rpcBody(1, 'tools/list', params),
+    });
+    expect(list.status).toBe(200);
+    const parsed = JSON.parse(list.body) as { result?: { tools: unknown[] } };
+    expect(parsed.result?.tools).toEqual([]);
   });
 
   it('renders a token with an empty sub as InternalError without internals', async () => {

@@ -38,8 +38,14 @@ describe('pages', () => {
     expect(h['Content-Security-Policy']).toBe(
       "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     );
-    expect(securityHeaders('https://auth.example')['Content-Security-Policy']).toContain(
-      "form-action 'self' https://auth.example;",
+  });
+
+  it('relaxes only Referrer-Policy and form-action for the interstitial', () => {
+    const h = securityHeaders(true);
+    expect(h['Referrer-Policy']).toBe('same-origin');
+    expect(h['Content-Security-Policy']).toBe(
+      "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
     );
+    expect(h['Content-Security-Policy']).not.toContain('form-action');
   });
 });

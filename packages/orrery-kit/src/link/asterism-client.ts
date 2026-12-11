@@ -22,8 +22,6 @@ export interface ExchangeParams {
 }
 
 export interface AsterismClient {
-  /** Origin of the authorization endpoint; the interstitial's CSP `form-action` must allow it. */
-  authorizeOrigin(): Promise<string>;
   /** Authorization URL: response_type=code, S256 PKCE, deliberately no `scope`. */
   authorizeUrl(params: AuthorizeParams): Promise<string>;
   /** Exchanges the code; returns the access token. Throws on any failure. */
@@ -104,10 +102,6 @@ export function createAsterismClient(opts: AsterismClientOptions): AsterismClien
   }
 
   return {
-    async authorizeOrigin() {
-      return new URL((await endpoints()).authorization).origin;
-    },
-
     async authorizeUrl(p) {
       const { authorization } = await endpoints();
       const url = new URL(authorization);

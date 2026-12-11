@@ -218,6 +218,9 @@ describe('scrubSecrets', () => {
     expect(scrubSecrets('cookie: a=1; __Host-orrery-link=abc.def; b=2')).toBe(
       'cookie: a=1; __Host-orrery-link=[REDACTED]; b=2',
     );
+    expect(scrubSecrets('Set-Cookie: __Host-orrery-link-tasks=abc123; Path=/; Secure')).toBe(
+      'Set-Cookie: __Host-orrery-link-tasks=[REDACTED]; Path=/; Secure',
+    );
   });
 
   it('redacts secret query params and keeps others', () => {

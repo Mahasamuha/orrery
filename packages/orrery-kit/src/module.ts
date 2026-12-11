@@ -3,6 +3,7 @@ import type {
   LinkCompleteContext,
   LinkStartContext,
   LinkStep,
+  OrreryLogger,
   OrreryUser,
   ScopeDefinition,
 } from './types.js';
@@ -46,6 +47,13 @@ export abstract class OrreryModule<B = unknown> {
    */
   completeLink?(ctx: LinkCompleteContext): Promise<BackendCredential>;
 
-  /** Called with the old credential when a re-link replaces it. Best effort: failures are logged. */
-  revoke?(credential: BackendCredential): Promise<void>;
+  /**
+   * Called with the old credential after a re-link has stored the new one. Skipped when the new
+   * secret equals the old. Best effort: failures and timeouts (`signal` aborts) are logged and
+   * the link still succeeds.
+   */
+  revoke?(
+    credential: BackendCredential,
+    ctx: { signal: AbortSignal; log: OrreryLogger },
+  ): Promise<void>;
 }

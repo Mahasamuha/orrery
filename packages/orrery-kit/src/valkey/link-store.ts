@@ -1,12 +1,11 @@
-import { randomBytes } from 'node:crypto';
+import { isPlainObject } from '../guards.js';
+import { DEFAULT_LINK_FLOW_TTL_MS, DEFAULT_LINK_TTL_MS, MAX_TIMER_MS } from '../limits.js';
+import { randomToken } from '../link/pkce.js';
 import type { LinkFlow, LinkIssuer, LinkState, LinkStore } from '../types.js';
 import type { KvClient } from './kv.js';
 
-export const DEFAULT_LINK_TTL_MS = 900_000;
-export const DEFAULT_LINK_FLOW_TTL_MS = 600_000;
+export { DEFAULT_LINK_FLOW_TTL_MS, DEFAULT_LINK_TTL_MS };
 
-/** Largest PX value Valkey accepts that is safe everywhere (2^31 - 1). */
-const MAX_TTL_MS = 2_147_483_647;
 const ID_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const RECORD_VERSION = 1;
 
@@ -18,22 +17,12 @@ export function linkFlowKey(module: string, id: string): string {
   return `${module}:linkflow:${id}`;
 }
 
-function defaultRandomId(): string {
-  return randomBytes(32).toString('base64url');
-}
-
 function assertTtl(name: string, value: number): void {
-  if (!Number.isInteger(value) || value <= 0 || value > MAX_TTL_MS) {
+  if (!Number.isInteger(value) || value <= 0 || value > MAX_TIMER_MS) {
     throw new Error(
-      `${name} must be an integer between 1 and ${String(MAX_TTL_MS)} (got ${String(value)})`,
+      `${name} must be an integer between 1 and ${String(MAX_TIMER_MS)} (got ${String(value)})`,
     );
   }
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const proto: unknown = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
 }
 
 function parseRecord(raw: string, what: string): Record<string, unknown> {
@@ -69,11 +58,14 @@ function parseFlow(raw: string): LinkFlow {
     return { phase: 'identity', sub, oauthState, pkceVerifier };
   }
   if (r['phase'] === 'backend') {
-    const { claims, scratch } = r;
-    if (!isPlainObject(claims)) throw new Error('stored link flow is malformed');
+    const { claims, scratch, backendState } = r;
+    if (!isPlainObject(claims) || typeof backendState !== 'string' || backendState === '') {
+      throw new Error('stored link flow is malformed');
+    }
     return {
       phase: 'backend',
       sub,
+      backendState,
       claims,
       ...(scratch !== undefined && { scratch }),
     };
@@ -104,7 +96,7 @@ export class ValkeyLinkStore implements LinkStore {
     this.module = opts.module;
     this.linkTtlMs = opts.linkTtlMs;
     this.flowTtlMs = opts.flowTtlMs;
-    this.randomId = opts.randomId ?? defaultRandomId;
+    this.randomId = opts.randomId ?? randomToken;
   }
 
   async createLinkState(sub: string): Promise<string> {

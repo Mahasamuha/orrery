@@ -34,21 +34,25 @@ export interface LinkRouteDeps {
   readonly asterism: AsterismClient;
   /** OAuth client id Orrery uses at Asterism (public client). */
   readonly clientId: string;
-  /** Lifetime of a flow record, and of the flow cookie. */
+  /** Lifetime of each flow record (one per phase), and of the flow cookie. */
   readonly flowTtlMs: number;
   readonly log: OrreryLogger;
-  /** Timeout for startLink / completeLink / revoke. Default 30 s. */
+  /**
+   * Per-hook deadline for startLink, completeLink and revoke. When it passes, the hook's `signal`
+   * aborts and the route stops waiting (a hook that ignores the signal keeps running unobserved).
+   * Default 30 s.
+   */
   readonly hookTimeoutMs?: number;
 }
 
-export const MAX_SCRATCH_BYTES = 4096;
+const MAX_SCRATCH_BYTES = 4096;
 const MAX_FORM_BYTES = 2048;
 const DEFAULT_HOOK_TIMEOUT_MS = 30_000;
 
 const GONE_TEXT = 'This link has expired or was already used. Ask the assistant to try again.';
 const BAD_REQUEST_TEXT = 'This request could not be completed. Ask the assistant to try again.';
 
-/** Expected rejection: shown as a 400/403 page with fixed text; never carries input. */
+/** Expected rejection: shown as a 400/403/410 page with fixed text; never carries input. */
 class Rejection extends Error {
   constructor(
     readonly status: number,
@@ -71,16 +75,45 @@ function html(
   status: number,
   body: string,
   extra: Record<string, string> = {},
-  formActionOrigin?: string,
+  interstitial = false,
 ): Response {
   return new Response(body, {
     status,
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
-      ...securityHeaders(formActionOrigin),
+      ...securityHeaders(interstitial),
       ...extra,
     },
   });
+}
+
+/** The URL Asterism redirects back to after sign-in; operators register it for the link client. */
+export function identityCallbackUrl(publicUrl: string): string {
+  return `${new URL(publicUrl).origin}/link/callback/identity`;
+}
+
+/** The URL the backend redirects back to; passed to startLink as `callbackUrl`. */
+export function backendCallbackUrl(publicUrl: string): string {
+  return `${new URL(publicUrl).origin}/link/callback/backend`;
+}
+
+/**
+ * Reads a request body as text, rejecting past `maxBytes`. Checks Content-Length first, then
+ * counts bytes while streaming so a missing or lying Content-Length cannot force buffering.
+ */
+async function readCappedText(request: Request, maxBytes: number): Promise<string> {
+  const declared = request.headers.get('content-length');
+  if (declared !== null && !(Number(declared) <= maxBytes)) throw badRequest();
+  if (request.body === null) return '';
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  // Leaving the loop early cancels the stream.
+  for await (const chunk of request.body as AsyncIterable<Uint8Array>) {
+    total += chunk.byteLength;
+    if (total > maxBytes) throw badRequest();
+    chunks.push(chunk);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
 function redirect(location: string, cookie: string): Response {
@@ -97,14 +130,15 @@ function methodNotAllowed(allow: string): Response {
 
 export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
   const { module, config, store, credentials, verifier, asterism, clientId, log } = deps;
+  const moduleName = module.name;
   const publicUrl = new URL(config.publicUrl);
   const publicOrigin = publicUrl.origin;
   // URL.host includes the port only when non-default, matching the Host header browsers send.
   const expectedHost = publicUrl.host.toLowerCase();
   const flowTtlSeconds = Math.ceil(deps.flowTtlMs / 1000);
   const hookTimeoutMs = deps.hookTimeoutMs ?? DEFAULT_HOOK_TIMEOUT_MS;
-  const identityCallback = `${publicOrigin}/link/callback/identity`;
-  const backendCallback = `${publicOrigin}/link/callback/backend`;
+  const identityCallback = identityCallbackUrl(config.publicUrl);
+  const backendCallback = backendCallbackUrl(config.publicUrl);
   const routeLog = log.child({ module: module.name, component: 'link' });
 
   function checkHost(request: Request): void {
@@ -144,15 +178,36 @@ export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
   }
 
   async function consumeCookieFlow(request: Request) {
-    const id = readFlowCookie(request.headers.get('cookie'));
+    const id = readFlowCookie(moduleName, request.headers.get('cookie'));
     if (id === undefined) throw badRequest();
     const flow = await store.consumeFlow(id);
     if (flow === undefined) throw badRequest();
     return flow;
   }
 
-  function hookSignal(): AbortSignal {
-    return AbortSignal.timeout(hookTimeoutMs);
+  /**
+   * Runs a hook against `hookTimeoutMs`: on expiry the signal passed to the hook aborts and the
+   * call rejects, whether or not the hook honours the signal. A late rejection is swallowed.
+   */
+  async function runHook<T>(name: string, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const controller = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        const reason = new Error(`${name} timed out after ${String(hookTimeoutMs)}ms`);
+        reason.name = 'TimeoutError';
+        controller.abort(reason);
+        reject(reason);
+      }, hookTimeoutMs);
+    });
+    const running = Promise.resolve().then(() => run(controller.signal));
+    // If the timeout wins, a later rejection of the hook must not become unhandled.
+    running.catch(() => undefined);
+    try {
+      return await Promise.race([running, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   const interstitial = route('/link', 'GET', async (_request, url) => {
@@ -161,7 +216,6 @@ export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
     if (id === null || state === undefined) {
       return html(410, messagePage('Link expired', GONE_TEXT));
     }
-    const authOrigin = await asterism.authorizeOrigin();
     return html(
       200,
       interstitialPage({
@@ -170,7 +224,7 @@ export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
         stateId: id,
       }),
       {},
-      authOrigin,
+      true,
     );
   });
 
@@ -179,8 +233,7 @@ export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
     if (origin !== null && origin !== publicOrigin) throw badRequest();
     const contentType = request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
     if (contentType !== 'application/x-www-form-urlencoded') throw badRequest();
-    const raw = await request.text();
-    if (raw.length > MAX_FORM_BYTES) throw badRequest();
+    const raw = await readCappedText(request, MAX_FORM_BYTES);
     const id = new URLSearchParams(raw).get('s');
     if (id === null || id === '') throw badRequest();
 
@@ -188,7 +241,7 @@ export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
     if (state === undefined) throw new Rejection(410, 'Link expired', GONE_TEXT);
 
     const pkce = generatePkce();
-    const oauthState = randomToken(32);
+    const oauthState = randomToken();
     const flowId = await store.createFlow({
       phase: 'identity',
       sub: state.sub,
@@ -202,20 +255,21 @@ export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
       state: oauthState,
       codeChallenge: pkce.challenge,
     });
-    return redirect(location, flowCookie(flowId, flowTtlSeconds));
+    return redirect(location, flowCookie(moduleName, flowId, flowTtlSeconds));
   });
 
   const identity = route('/link/callback/identity', 'GET', async (request, url) => {
     if (url.searchParams.has('error')) {
       throw new Rejection(400, 'Linking cancelled', 'Linking was cancelled.');
     }
-    const flow = await consumeCookieFlow(request);
-    if (flow.phase !== 'identity') throw badRequest();
+    // Shape checks come before the flow is consumed so a malformed request cannot burn it.
     const state = url.searchParams.get('state');
     const code = url.searchParams.get('code');
-    if (state === null || code === null || code === '' || !sameSecret(state, flow.oauthState)) {
-      throw badRequest();
-    }
+    if (state === null || state === '' || code === null || code === '') throw badRequest();
+    // From here a mismatched or replayed callback burns the flow by design: single use beats
+    // the replay risk of peeking first, and the user simply restarts from the assistant.
+    const flow = await consumeCookieFlow(request);
+    if (flow.phase !== 'identity' || !sameSecret(state, flow.oauthState)) throw badRequest();
 
     const accessToken = await asterism.exchangeCode({
       clientId,
@@ -241,21 +295,27 @@ export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
     const user: OrreryUser = { sub: flow.sub, clientId: undefined, scopes: [], claims };
     if (module.startLink === undefined) throw new Error('module does not implement startLink');
 
+    const startLink = module.startLink.bind(module);
+    const backendState = randomToken();
     let scratch: unknown;
-    const step = await module.startLink({
-      user,
-      callbackUrl: backendCallback,
-      saveScratch(value) {
-        const json = JSON.stringify(value) as string | undefined;
-        if (json === undefined) throw new TypeError('scratch is not JSON-serialisable');
-        if (Buffer.byteLength(json, 'utf8') > MAX_SCRATCH_BYTES) {
-          throw new RangeError(`scratch exceeds ${String(MAX_SCRATCH_BYTES)} bytes`);
-        }
-        scratch = value;
-      },
-      log: routeLog.child({ hook: 'startLink', sub: flow.sub }),
-      signal: hookSignal(),
-    });
+    const step = await runHook('startLink', (signal) =>
+      startLink({
+        user,
+        callbackUrl: backendCallback,
+        state: backendState,
+        saveScratch(value) {
+          const json = JSON.stringify(value) as string | undefined;
+          if (json === undefined) throw new TypeError('scratch is not JSON-serialisable');
+          if (Buffer.byteLength(json, 'utf8') > MAX_SCRATCH_BYTES) {
+            throw new RangeError(`scratch exceeds ${String(MAX_SCRATCH_BYTES)} bytes`);
+          }
+          // Keep the JSON round-trip so non-JSON values behave as they will after the store.
+          scratch = JSON.parse(json) as unknown;
+        },
+        log: routeLog.child({ hook: 'startLink', sub: flow.sub }),
+        signal,
+      }),
+    );
 
     let target: URL;
     try {
@@ -271,16 +331,22 @@ export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
       phase: 'backend',
       sub: flow.sub,
       claims,
+      backendState,
       ...(scratch !== undefined ? { scratch } : {}),
     });
-    return redirect(target.toString(), flowCookie(backendFlowId, flowTtlSeconds));
+    return redirect(target.toString(), flowCookie(moduleName, backendFlowId, flowTtlSeconds));
   });
 
   const backend = route('/link/callback/backend', 'GET', async (request, url) => {
+    // Shape check before consuming; a mismatch after consuming burns the flow by design (see
+    // the identity callback).
+    const state = url.searchParams.get('state');
+    if (state === null || state === '') throw badRequest();
     const flow = await consumeCookieFlow(request);
-    if (flow.phase !== 'backend') throw badRequest();
+    if (flow.phase !== 'backend' || !sameSecret(state, flow.backendState)) throw badRequest();
     if (module.completeLink === undefined)
       throw new Error('module does not implement completeLink');
+    const completeLink = module.completeLink.bind(module);
 
     const hookLog = routeLog.child({ sub: flow.sub });
     const user: OrreryUser = {
@@ -289,29 +355,31 @@ export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
       scopes: [],
       claims: flow.claims,
     };
-    const credential = await module.completeLink({
-      user,
-      callbackUrl: backendCallback,
-      params: url.searchParams,
-      scratch: flow.scratch,
-      log: hookLog.child({ hook: 'completeLink' }),
-      signal: hookSignal(),
-    });
+    const credential = await runHook('completeLink', (signal) =>
+      completeLink({
+        user,
+        callbackUrl: backendCallback,
+        params: url.searchParams,
+        scratch: flow.scratch,
+        log: hookLog.child({ hook: 'completeLink' }),
+        signal,
+      }),
+    );
 
-    let previous;
-    try {
-      previous = await credentials.get(flow.sub);
-    } catch (err) {
-      hookLog.warn(
-        { errorChain: serializeChain(err) },
-        'could not read the previous credential; skipping revoke',
-      );
-    }
+    // A failed read throws: overwriting without knowing the old credential would orphan it.
+    const previous = await credentials.get(flow.sub);
     await credentials.put(flow.sub, credential);
 
-    if (previous !== undefined && module.revoke !== undefined) {
+    // Only after a successful put, and never when the backend handed back the same secret.
+    if (
+      previous !== undefined &&
+      module.revoke !== undefined &&
+      previous.secret !== credential.secret
+    ) {
+      const revoke = module.revoke.bind(module);
+      const revokeLog = hookLog.child({ hook: 'revoke' });
       try {
-        await module.revoke(previous);
+        await runHook('revoke', (signal) => revoke(previous, { signal, log: revokeLog }));
       } catch (err) {
         hookLog.warn(
           { errorChain: serializeChain(err) },
@@ -321,7 +389,7 @@ export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
     }
 
     return html(200, messagePage('Linked', 'Linked. Go back to your assistant and retry.'), {
-      'Set-Cookie': clearFlowCookie(),
+      'Set-Cookie': clearFlowCookie(moduleName),
     });
   });
 

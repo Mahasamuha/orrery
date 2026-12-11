@@ -1,6 +1,14 @@
 import type { LinkFlow, LinkState, LinkStore } from '../types.js';
 
-/** Map-backed LinkStore with the real single-use semantics, plus inspection helpers. */
+/** What Valkey does to a record: it only keeps what survives JSON. */
+function roundTrip<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+/**
+ * Map-backed LinkStore with the real single-use semantics, plus inspection helpers. Records are
+ * JSON round-tripped on the way in, so non-JSON values (Dates, undefined) behave as in Valkey.
+ */
 export class FakeLinkStore implements LinkStore {
   private readonly states = new Map<string, LinkState>();
   private readonly flows = new Map<string, LinkFlow>();
@@ -29,7 +37,7 @@ export class FakeLinkStore implements LinkStore {
     return Promise.resolve().then(() => {
       this.enter();
       const id = this.nextId('state');
-      this.states.set(id, { sub, createdAt: Date.now() });
+      this.states.set(id, roundTrip({ sub, createdAt: Date.now() }));
       return id;
     });
   }
@@ -54,7 +62,7 @@ export class FakeLinkStore implements LinkStore {
     return Promise.resolve().then(() => {
       this.enter();
       const id = this.nextId('flow');
-      this.flows.set(id, flow);
+      this.flows.set(id, roundTrip(flow));
       return id;
     });
   }
@@ -88,11 +96,5 @@ export class FakeLinkStore implements LinkStore {
   /** Ids of live flows, oldest first. */
   flowIds(): string[] {
     return [...this.flows.keys()];
-  }
-
-  /** Simulates TTL expiry. */
-  expire(id: string): void {
-    this.states.delete(id);
-    this.flows.delete(id);
   }
 }

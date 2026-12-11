@@ -198,6 +198,8 @@ export async function connectKv(
       );
       return setOpts?.nx === true ? reply === 'OK' : true;
     },
+    // A timeout can fire after Valkey already executed the delete, so a consumed record can be
+    // lost under >2 s latency. Accepted: the user simply gets a fresh link.
     async getDel(key) {
       return (await withTimeout(() => client.getDel(key), timeoutMs)) ?? undefined;
     },

@@ -1,6 +1,7 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec';
 import type { OrreryModule } from './module.js';
 import type { OrreryTool } from './tool.js';
+import { MAX_TIMER_MS } from './limits.js';
 import { MODULE_NAME_RE } from './names.js';
 
 export interface ModuleManifest<B = unknown> {
@@ -36,7 +37,6 @@ export class ManifestError extends Error {
 
 const SCOPE_NAME = /^[a-z][a-z0-9_.:-]*$/;
 /** setTimeout clamps delays above 2^31-1 ms to 1 ms. */
-const MAX_TIMEOUT_MS = 2_147_483_647;
 const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
 
 function isNonEmptyString(v: unknown): v is string {
@@ -153,9 +153,9 @@ function validateTool(
   const timeout: unknown = tool.timeout;
   if (timeout !== undefined && !(Number.isInteger(timeout) && (timeout as number) > 0)) {
     problems.push(`${label}: timeout must be a positive finite integer (ms)`);
-  } else if (typeof timeout === 'number' && timeout > MAX_TIMEOUT_MS) {
+  } else if (typeof timeout === 'number' && timeout > MAX_TIMER_MS) {
     problems.push(
-      `${label}: timeout ${String(timeout)} exceeds ${String(MAX_TIMEOUT_MS)} ms (setTimeout would clamp it to 1 ms)`,
+      `${label}: timeout ${String(timeout)} exceeds ${String(MAX_TIMER_MS)} ms (setTimeout would clamp it to 1 ms)`,
     );
   }
   if (typeof (tool.needsCredential as unknown) !== 'boolean') {

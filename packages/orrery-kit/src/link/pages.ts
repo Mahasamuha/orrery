@@ -42,13 +42,25 @@ export function interstitialPage(opts: {
   return document(heading, `<p>You will be asked to sign in, then to approve access.</p>\n${form}`);
 }
 
-/** Headers on every /link response. `formActionOrigin` is only for the page that holds the form. */
-export function securityHeaders(formActionOrigin?: string): Record<string, string> {
-  const formAction = formActionOrigin === undefined ? "'self'" : `'self' ${formActionOrigin}`;
+/**
+ * Headers on every /link response.
+ *
+ * `interstitial` is the Continue page only. It differs in two ways, both because the POST it
+ * makes is followed by redirects to Asterism and on to the login provider:
+ * - Referrer-Policy is `same-origin`, not `no-referrer`: `no-referrer` makes browsers send
+ *   `Origin: null` on a form POST (Fetch spec), which the Origin check at /link/start must
+ *   reject. Same-origin keeps the real Origin for our own POST and sends nothing cross-origin.
+ * - No `form-action`: Chrome applies it to every redirect after the POST, and the final
+ *   destinations (Asterism, then its upstream IdP) are origins we do not control or know.
+ */
+export function securityHeaders(interstitial = false): Record<string, string> {
+  const directives = ["default-src 'none'", "style-src 'unsafe-inline'"];
+  if (!interstitial) directives.push("form-action 'self'");
+  directives.push("frame-ancestors 'none'", "base-uri 'none'");
   return {
     'Cache-Control': 'no-store',
-    'Referrer-Policy': 'no-referrer',
+    'Referrer-Policy': interstitial ? 'same-origin' : 'no-referrer',
     'X-Content-Type-Options': 'nosniff',
-    'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; form-action ${formAction}; frame-ancestors 'none'; base-uri 'none'`,
+    'Content-Security-Policy': directives.join('; '),
   };
 }
