@@ -34,9 +34,27 @@ services:
       - '127.0.0.1:18080:80'
     depends_on:
       valkey: { condition: service_healthy }
+  vikunja:
+    # v2.8.0; image has no shell, so no in-container healthcheck (poll /api/v1/info from the host)
+    image: vikunja/vikunja:2.8.0@sha256:35d937baf3b5d5803bed6b9e11d007448b7b536df9e4346dc35551e1072636c3
+    # image runs as uid 1000 but /db and /app/vikunja/files are root-owned; dev only, so run as root
+    user: '0:0'
+    environment:
+      VIKUNJA_SERVICE_PUBLICURL: http://127.0.0.1:${ORRERY_VIKUNJA_PORT:-13456}/
+      VIKUNJA_SERVICE_SECRET: ${VIKUNJA_SECRET:?run gen-acl.sh}
+      VIKUNJA_SERVICE_ENABLEREGISTRATION: 'true'
+      VIKUNJA_DATABASE_TYPE: sqlite
+      VIKUNJA_DATABASE_PATH: /db/vikunja.db
+    volumes:
+      - vikunja-db:/db
+      - vikunja-files:/app/vikunja/files
+    ports:
+      - '127.0.0.1:${ORRERY_VIKUNJA_PORT:-13456}:3456'
   worker-1: { image: traefik/whoami, hostname: worker-1 }
   worker-2: { image: traefik/whoami, hostname: worker-2 }
   worker-3: { image: traefik/whoami, hostname: worker-3 }
   edge: { image: traefik/whoami, hostname: edge }
 volumes:
   valkey-data:
+  vikunja-db:
+  vikunja-files:

@@ -35,3 +35,19 @@ which removes only its own containers and volume.
 
 CI: the `integration` job in `.github/workflows/ci.yml` (after `check`) installs dependencies and runs
 `./infra/dev/run-integration.sh` with `ORRERY_IT_REQUIRED=1`.
+
+## Vikunja
+
+A dev/integration Vikunja (`vikunja/vikunja:2.8.0`, digest-pinned) backs the tasks module tests. SQLite on the named
+volume `vikunja-db`, registration enabled, published on `127.0.0.1:${ORRERY_VIKUNJA_PORT:-13456}` only (container port 3456);
+`VIKUNJA_SERVICE_PUBLICURL` follows that port.
+
+- `VIKUNJA_SECRET` in `.env` (the JWT signing secret, passed as `VIKUNJA_SERVICE_SECRET`). `gen-acl.sh` creates it, or
+  appends it to an existing `.env` that lacks it.
+- The image has no shell, so there is no in-container healthcheck; poll `http://127.0.0.1:13456/api/v1/info` for 200.
+- The compose file runs it as root (`user: '0:0'`): the image runs as uid 1000 but its data directories are root-owned, so
+  fresh named volumes are unwritable otherwise. Dev only.
+
+`run-integration.sh` also starts Vikunja (project `orrery-it`, host port 13457 via `ORRERY_VIKUNJA_PORT`), waits up to 60 s
+for `/api/v1/info`, exports `ORRERY_IT_VIKUNJA_URL` (`http://127.0.0.1:13457`), and runs every `*.integration.test.ts` in
+the workspace (`vitest run integration.test`). Both services are removed on exit.
