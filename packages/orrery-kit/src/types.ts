@@ -220,10 +220,27 @@ export type SchemaOutput<S extends StandardSchemaV1> = StandardSchemaV1.InferOut
 
 /** A module's own `ORRERY_<NAME>__<key>` environment settings (see `OrreryModule.configure`). */
 export interface ModuleSettings {
-  /** ORRERY_<NAME>__<key>, trimmed; undefined when unset or empty. */
+  /** `ORRERY_<NAME>__<key>`, trimmed; `undefined` when unset, empty or whitespace. */
   get(key: string): string | undefined;
-  /** Same, but records a config problem when missing (returns '' in that case so configure can continue). */
+  /** Same, but returns `defaultValue` when the variable is unset, empty or whitespace. */
+  get(key: string, defaultValue: string): string;
+  /**
+   * `ORRERY_<NAME>__<key>`, trimmed. Throws a `ConfigError` naming the variable when it is
+   * unset, empty or whitespace; thrown from `configure`, it is reported as a config problem.
+   */
   require(key: string): string;
+  /**
+   * With `{ collect: true }`: records the missing variable as a config problem and returns
+   * `undefined` instead of throwing, so `configure` can go on and report every problem at once.
+   */
+  require(key: string, options: RequireOptions & { readonly collect: true }): string | undefined;
+  require(key: string, options?: RequireOptions): string | undefined;
+}
+
+/** Options for {@link ModuleSettings.require}. */
+export interface RequireOptions {
+  /** Record a missing variable and return `undefined` instead of throwing. Default `false`. */
+  readonly collect?: boolean;
 }
 
 export interface ModuleRuntimeConfig {

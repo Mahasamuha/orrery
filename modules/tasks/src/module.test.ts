@@ -42,8 +42,6 @@ async function configProblems(settings: Record<string, string>): Promise<readonl
   return [];
 }
 
-const PREFIX = 'module tasks: configure failed: ';
-
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -118,7 +116,7 @@ describe('configure', () => {
       'ORRERY_TASKS__VIKUNJA_URL must not contain a query string or fragment',
     ],
   ])('rejects an invalid URL (%s) without echoing it', async (_label, url, message) => {
-    expect(await configProblems({ ...BASE, VIKUNJA_URL: url })).toEqual([PREFIX + message]);
+    expect(await configProblems({ ...BASE, VIKUNJA_URL: url })).toEqual([message]);
   });
 
   const HTTPS_REQUIRED =
@@ -126,7 +124,7 @@ describe('configure', () => {
 
   it('requires https for non-loopback hosts', async () => {
     expect(await configProblems({ ...BASE, VIKUNJA_URL: 'http://vikunja:3456' })).toEqual([
-      PREFIX + HTTPS_REQUIRED,
+      HTTPS_REQUIRED,
     ]);
   });
 
@@ -149,7 +147,7 @@ describe('configure', () => {
 
   it.each(['1', 'TRUE', 'yes', 'false'])('rejects VIKUNJA_ALLOW_HTTP=%s', async (value) => {
     expect(await configProblems({ ...BASE, VIKUNJA_ALLOW_HTTP: value })).toEqual([
-      PREFIX + 'ORRERY_TASKS__VIKUNJA_ALLOW_HTTP must be exactly "true" when set',
+      'ORRERY_TASKS__VIKUNJA_ALLOW_HTTP must be exactly "true" when set',
     ]);
   });
 
@@ -159,15 +157,14 @@ describe('configure', () => {
 
   it.each(['0', '366', '1.5', 'abc', '-1', '1e1'])('rejects TOKEN_TTL_DAYS=%s', async (ttl) => {
     expect(await configProblems({ ...BASE, TOKEN_TTL_DAYS: ttl })).toEqual([
-      PREFIX + 'ORRERY_TASKS__TOKEN_TTL_DAYS must be an integer from 1 to 365',
+      'ORRERY_TASKS__TOKEN_TTL_DAYS must be an integer from 1 to 365',
     ]);
   });
 
   it('rejects only one of the identity settings', async () => {
     for (const env of [{ IDENTITY_CLAIM: 'uid' }, { IDENTITY_LINK_KEY: 'orrery' }]) {
       expect(await configProblems({ ...BASE, ...env })).toEqual([
-        PREFIX +
-          'ORRERY_TASKS__IDENTITY_CLAIM and ORRERY_TASKS__IDENTITY_LINK_KEY must be set together',
+        'ORRERY_TASKS__IDENTITY_CLAIM and ORRERY_TASKS__IDENTITY_LINK_KEY must be set together',
       ]);
     }
   });
@@ -178,7 +175,7 @@ describe('configure', () => {
     ).toEqual([]);
   });
 
-  it('reports every invalid setting in one problem, without echoing values', async () => {
+  it('reports every invalid setting as its own problem, without echoing values', async () => {
     const problems = await configProblems({
       VIKUNJA_URL: 'http://secret-host.example',
       VIKUNJA_OIDC_PROVIDER: 'authentik',
@@ -186,12 +183,9 @@ describe('configure', () => {
       IDENTITY_CLAIM: 'uid',
     });
     expect(problems).toEqual([
-      PREFIX +
-        [
-          'ORRERY_TASKS__IDENTITY_CLAIM and ORRERY_TASKS__IDENTITY_LINK_KEY must be set together',
-          'ORRERY_TASKS__TOKEN_TTL_DAYS must be an integer from 1 to 365',
-          HTTPS_REQUIRED,
-        ].join('; '),
+      'ORRERY_TASKS__IDENTITY_CLAIM and ORRERY_TASKS__IDENTITY_LINK_KEY must be set together',
+      'ORRERY_TASKS__TOKEN_TTL_DAYS must be an integer from 1 to 365',
+      HTTPS_REQUIRED,
     ]);
     expect(problems.join('')).not.toContain('secret-host');
     expect(problems.join('')).not.toContain('nope');

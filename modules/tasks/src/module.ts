@@ -1,4 +1,4 @@
-import { InvalidRequestError, OrreryModule } from '@mahasamuha/orrery-kit';
+import { ConfigError, InvalidRequestError, OrreryModule } from '@mahasamuha/orrery-kit';
 import type {
   BackendCredential,
   LinkCompleteContext,
@@ -74,13 +74,13 @@ export class TasksModule extends OrreryModule<VikunjaClient> {
   #linkSettings: VikunjaLinkSettings | undefined;
 
   /**
-   * Invalid values throw one Error listing every problem, which the kit's configureModule turns
-   * into a config problem next to the `require` problems. A missing URL or provider is recorded
-   * by `require` only.
+   * Required settings use `require(..., { collect: true })` so a missing URL or provider is
+   * reported together with every invalid value: each invalid value is its own problem in a
+   * thrown `ConfigError`. Nothing is stored unless every setting is present and valid.
    */
   override configure(settings: ModuleSettings): void {
-    const rawUrl = settings.require('VIKUNJA_URL');
-    const provider = settings.require('VIKUNJA_OIDC_PROVIDER');
+    const rawUrl = settings.require('VIKUNJA_URL', { collect: true });
+    const provider = settings.require('VIKUNJA_OIDC_PROVIDER', { collect: true });
     const claim = settings.get('IDENTITY_CLAIM');
     const linkKey = settings.get('IDENTITY_LINK_KEY');
     const problems: string[] = [];
@@ -103,10 +103,13 @@ export class TasksModule extends OrreryModule<VikunjaClient> {
       DEFAULT_TOKEN_TTL_DAYS,
     );
     const allowHttp = attempt(() => parseAllowHttp(settings.get('VIKUNJA_ALLOW_HTTP')), false);
-    // require() returned '' for a missing URL and already recorded the problem; skip parsing.
-    const baseUrl = rawUrl === '' ? '' : attempt(() => parseBaseUrl(rawUrl, allowHttp), '');
+    // A missing URL was already recorded by require(); skip parsing.
+    const baseUrl =
+      rawUrl === undefined ? undefined : attempt(() => parseBaseUrl(rawUrl, allowHttp), '');
 
-    if (problems.length > 0) throw new Error(problems.join('; '));
+    if (problems.length > 0) throw new ConfigError(problems);
+    // Missing required values are recorded problems; configureModule reports them.
+    if (baseUrl === undefined || provider === undefined) return;
 
     this.#linkSettings = {
       baseUrl,

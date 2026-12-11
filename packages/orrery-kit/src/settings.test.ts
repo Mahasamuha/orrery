@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ConfigError,
   KIT_OWNED_MODULE_KEYS,
   KIT_OWNED_MODULE_KEY_PREFIX,
   parseRuntimeConfig,
@@ -29,23 +30,64 @@ describe('createModuleSettings', () => {
     expect(problems).toEqual([]);
   });
 
-  it('require records a problem naming the variable and returns an empty string', () => {
+  it('require trims the value', () => {
+    const { settings, problems } = make('tasks', { ORRERY_TASKS__A: '  v  ' });
+    expect(settings.require('A')).toBe('v');
+    expect(settings.require('A', { collect: true })).toBe('v');
+    expect(problems).toEqual([]);
+  });
+
+  it('require throws a ConfigError with one problem naming the variable', () => {
+    const { settings, problems } = make('tasks', { ORRERY_TASKS__BLANK: '  ' });
+    for (const key of ['VIKUNJA_URL', 'BLANK']) {
+      let err: unknown;
+      try {
+        settings.require(key);
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toBeInstanceOf(ConfigError);
+      expect((err as ConfigError).problems).toEqual([
+        `ORRERY_TASKS__${key} is required by module tasks`,
+      ]);
+    }
+    expect(problems).toEqual([]);
+  });
+
+  it('require with collect records the problem and returns undefined', () => {
     const { settings, problems } = make('tasks', {});
-    expect(settings.require('VIKUNJA_URL')).toBe('');
-    expect(problems).toEqual(['ORRERY_TASKS__VIKUNJA_URL is required by module tasks']);
+    expect(settings.require('VIKUNJA_URL', { collect: true })).toBeUndefined();
+    expect(settings.require('B', { collect: true })).toBeUndefined();
+    expect(problems).toEqual([
+      'ORRERY_TASKS__VIKUNJA_URL is required by module tasks',
+      'ORRERY_TASKS__B is required by module tasks',
+    ]);
+  });
+
+  it('get with a default returns it for unset, empty and whitespace values only', () => {
+    const { settings } = make('tasks', {
+      ORRERY_TASKS__EMPTY: '',
+      ORRERY_TASKS__BLANK: '   ',
+      ORRERY_TASKS__SET: '  v  ',
+    });
+    expect(settings.get('UNSET', 'd')).toBe('d');
+    expect(settings.get('EMPTY', 'd')).toBe('d');
+    expect(settings.get('BLANK', 'd')).toBe('d');
+    expect(settings.get('SET', 'd')).toBe('v');
   });
 
   it('does not leak values into problems', () => {
     const { settings, problems } = make('tasks', { ORRERY_TASKS__A: 'hunter2' });
     settings.require('A');
-    settings.require('B');
+    settings.require('B', { collect: true });
     expect(problems.join()).not.toContain('hunter2');
+    expect(() => settings.require('B')).toThrow(/ORRERY_TASKS__B is required/);
   });
 
   it('maps - in the module name to _', () => {
     const { settings, problems } = make('my-mod', { ORRERY_MY_MOD__URL: 'x' });
     expect(settings.get('URL')).toBe('x');
-    settings.require('OTHER');
+    settings.require('OTHER', { collect: true });
     expect(problems).toEqual(['ORRERY_MY_MOD__OTHER is required by module my-mod']);
   });
 
@@ -55,6 +97,8 @@ describe('createModuleSettings', () => {
       const { settings } = make('tasks', {});
       expect(() => settings.get(key)).toThrow(/invalid setting key/);
       expect(() => settings.require(key)).toThrow(/invalid setting key/);
+      expect(() => settings.get(key, 'd')).toThrow(/invalid setting key/);
+      expect(() => settings.require(key, { collect: true })).toThrow(/invalid setting key/);
     },
   );
 
@@ -64,6 +108,8 @@ describe('createModuleSettings', () => {
       const { settings } = make('tasks', {});
       expect(() => settings.get(key)).toThrow(/reserved by the kit/);
       expect(() => settings.require(key)).toThrow(/reserved by the kit/);
+      expect(() => settings.get(key, 'd')).toThrow(/reserved by the kit/);
+      expect(() => settings.require(key, { collect: true })).toThrow(/reserved by the kit/);
     },
   );
 });
@@ -121,6 +167,65 @@ describe('configureModule', () => {
       () => undefined,
     );
     expect(result.problems).toEqual(['module x: configure failed: bad key']);
+    expect(result.causes).toEqual([original]);
+  });
+
+  it('reports a require throw unprefixed, with no causes', () => {
+    const result = configureModule(
+      { name: 'x', configure: (s) => void s.require('URL') },
+      () => undefined,
+    );
+    expect(result).toEqual({ problems: ['ORRERY_X__URL is required by module x'], causes: [] });
+  });
+
+  it('reports the problems of a thrown ConfigError as they are', () => {
+    const result = configureModule(
+      {
+        name: 'x',
+        configure: () => {
+          throw new ConfigError(['a', 'b']);
+        },
+      },
+      () => undefined,
+    );
+    expect(result).toEqual({ problems: ['a', 'b'], causes: [] });
+  });
+
+  it('keeps problems collected before a later throw', () => {
+    const result = configureModule(
+      {
+        name: 'x',
+        configure: (s) => {
+          s.require('A', { collect: true });
+          s.require('B', { collect: true });
+          s.require('C');
+        },
+      },
+      () => undefined,
+    );
+    expect(result.problems).toEqual([
+      'ORRERY_X__A is required by module x',
+      'ORRERY_X__B is required by module x',
+      'ORRERY_X__C is required by module x',
+    ]);
+  });
+
+  it('keeps collected problems next to a prefixed plain-Error problem', () => {
+    const original = new Error('boom');
+    const result = configureModule(
+      {
+        name: 'x',
+        configure: (s) => {
+          s.require('A', { collect: true });
+          throw original;
+        },
+      },
+      () => undefined,
+    );
+    expect(result.problems).toEqual([
+      'ORRERY_X__A is required by module x',
+      'module x: configure failed: boom',
+    ]);
     expect(result.causes).toEqual([original]);
   });
 });
