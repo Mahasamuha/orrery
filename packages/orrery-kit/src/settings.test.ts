@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import {
   ConfigError,
   KIT_OWNED_MODULE_KEYS,
@@ -6,9 +7,12 @@ import {
   parseRuntimeConfig,
 } from './config.js';
 import { configureModule, createModuleSettings } from './settings.js';
+import { RequiredTogether, SettingsRule } from './settings-rules.js';
+import type { SettingsRuleProblem } from './settings-rules.js';
+import type { ModuleSettings, SettingsSpec } from './types.js';
 
 function make(moduleName: string, env: Record<string, string>) {
-  return createModuleSettings(moduleName, (k) => env[k]);
+  return createModuleSettings(moduleName, env);
 }
 
 describe('createModuleSettings', () => {
@@ -152,7 +156,7 @@ describe('reserved keys', () => {
 
 describe('configureModule', () => {
   it('is a no-op without configure', () => {
-    expect(configureModule({ name: 'x' }, () => undefined)).toEqual({ problems: [], causes: [] });
+    expect(configureModule({ name: 'x' }, {})).toEqual({ problems: [], causes: [], warnings: [] });
   });
 
   it('turns a throw into a prefixed problem and keeps the original', () => {
@@ -164,18 +168,19 @@ describe('configureModule', () => {
           throw original;
         },
       },
-      () => undefined,
+      {},
     );
     expect(result.problems).toEqual(['module x: configure failed: bad key']);
     expect(result.causes).toEqual([original]);
   });
 
   it('reports a require throw unprefixed, with no causes', () => {
-    const result = configureModule(
-      { name: 'x', configure: (s) => void s.require('URL') },
-      () => undefined,
-    );
-    expect(result).toEqual({ problems: ['ORRERY_X__URL is required by module x'], causes: [] });
+    const result = configureModule({ name: 'x', configure: (s) => void s.require('URL') }, {});
+    expect(result).toEqual({
+      problems: ['ORRERY_X__URL is required by module x'],
+      causes: [],
+      warnings: [],
+    });
   });
 
   it('reports the problems of a thrown ConfigError as they are', () => {
@@ -186,9 +191,9 @@ describe('configureModule', () => {
           throw new ConfigError(['a', 'b']);
         },
       },
-      () => undefined,
+      {},
     );
-    expect(result).toEqual({ problems: ['a', 'b'], causes: [] });
+    expect(result).toEqual({ problems: ['a', 'b'], causes: [], warnings: [] });
   });
 
   it('keeps problems collected before a later throw', () => {
@@ -201,7 +206,7 @@ describe('configureModule', () => {
           s.require('C');
         },
       },
-      () => undefined,
+      {},
     );
     expect(result.problems).toEqual([
       'ORRERY_X__A is required by module x',
@@ -220,12 +225,342 @@ describe('configureModule', () => {
           throw original;
         },
       },
-      () => undefined,
+      {},
     );
     expect(result.problems).toEqual([
       'ORRERY_X__A is required by module x',
       'module x: configure failed: boom',
     ]);
     expect(result.causes).toEqual([original]);
+  });
+});
+
+describe('configureModule with a settings spec', () => {
+  const spec = {
+    URL: z.url(),
+    RETRIES: z.coerce.number().int().default(3),
+    MODE: z.enum(['a', 'b']).optional(),
+  };
+
+  function mod(
+    seen: unknown[],
+    settings: SettingsSpec = spec,
+    extra: { settingsRules?: readonly SettingsRule<SettingsSpec, string>[] } = {},
+  ) {
+    return {
+      name: 'tasks',
+      settings,
+      ...extra,
+      configure: (s: ModuleSettings<SettingsSpec | undefined>) => {
+        seen.push(s.values);
+      },
+    };
+  }
+
+  it('hands configure the parsed output per key (trim, coercion, defaults, optional)', () => {
+    const seen: unknown[] = [];
+    const result = configureModule(mod(seen), {
+      ORRERY_TASKS__URL: ' http://v.test ',
+      ORRERY_TASKS__RETRIES: '5',
+    });
+    expect(result).toEqual({ problems: [], causes: [], warnings: [] });
+    expect(seen).toEqual([{ URL: 'http://v.test', RETRIES: 5, MODE: undefined }]);
+    const seen2: unknown[] = [];
+    configureModule(mod(seen2), {
+      ORRERY_TASKS__URL: 'http://v.test',
+      ORRERY_TASKS__RETRIES: '  ',
+    });
+    expect(seen2).toEqual([{ URL: 'http://v.test', RETRIES: 3, MODE: undefined }]);
+  });
+
+  it('reports a missing required key as one problem and skips configure', () => {
+    const seen: unknown[] = [];
+    const result = configureModule(mod(seen), {});
+    expect(result.problems).toEqual(['ORRERY_TASKS__URL is required by module tasks']);
+    expect(seen).toEqual([]);
+    expect(configureModule(mod(seen), { ORRERY_TASKS__URL: '   ' }).problems).toEqual([
+      'ORRERY_TASKS__URL is required by module tasks',
+    ]);
+  });
+
+  it('reports every invalid key at once, never the value', () => {
+    const seen: unknown[] = [];
+    const result = configureModule(mod(seen), {
+      ORRERY_TASKS__URL: 'hunter2',
+      ORRERY_TASKS__RETRIES: 'hunter3',
+      ORRERY_TASKS__MODE: 'hunter4',
+    });
+    expect(result.problems).toHaveLength(3);
+    expect(result.problems[0]).toMatch(/^ORRERY_TASKS__URL: /);
+    expect(result.problems[1]).toMatch(/^ORRERY_TASKS__RETRIES: /);
+    expect(result.problems[2]).toMatch(/^ORRERY_TASKS__MODE: /);
+    expect(result.problems.join()).not.toMatch(/hunter/);
+    expect(seen).toEqual([]);
+  });
+
+  it('reports one problem per issue of a key', () => {
+    const two = { CODE: z.string().min(5).regex(/^\d+$/) };
+    const result = configureModule(mod([], two), { ORRERY_TASKS__CODE: 'ab' });
+    expect(result.problems).toHaveLength(2);
+    expect(result.problems.every((p) => p.startsWith('ORRERY_TASKS__CODE: '))).toBe(true);
+  });
+
+  it('rejects an asynchronous schema', () => {
+    const asyncSchema = z.string().refine(() => Promise.resolve(true));
+    const result = configureModule(mod([], { A: asyncSchema }), { ORRERY_TASKS__A: 'x' });
+    expect(result.problems).toEqual(['module tasks: setting A must validate synchronously']);
+  });
+
+  it('turns a configure throw into a problem after a valid spec', () => {
+    const original = new Error('boom');
+    const result = configureModule(
+      {
+        name: 'tasks',
+        settings: spec,
+        configure: () => {
+          throw original;
+        },
+      },
+      { ORRERY_TASKS__URL: 'http://v.test' },
+    );
+    expect(result.problems).toEqual(['module tasks: configure failed: boom']);
+    expect(result.causes).toEqual([original]);
+  });
+
+  it('reports a spec without configure', () => {
+    expect(configureModule({ name: 'tasks', settings: spec }, {}).problems).toHaveLength(1);
+    expect(
+      configureModule({ name: 'tasks', settings: spec }, { ORRERY_TASKS__URL: 'http://v.test' })
+        .problems,
+    ).toEqual([]);
+  });
+});
+
+describe('settings rules', () => {
+  const spec = { A: z.string().optional(), B: z.string().optional(), N: z.coerce.number() };
+
+  class Custom extends SettingsRule<typeof spec, 'N'> {
+    readonly keys = ['N' as const];
+    constructor(
+      private readonly result: SettingsRuleProblem | readonly SettingsRuleProblem[] | undefined,
+    ) {
+      super();
+    }
+
+    check(): SettingsRuleProblem | readonly SettingsRuleProblem[] | undefined {
+      return this.result;
+    }
+  }
+
+  function run(rules: readonly SettingsRule<SettingsSpec, string>[], env: Record<string, string>) {
+    const seen: unknown[] = [];
+    const result = configureModule(
+      {
+        name: 'tasks',
+        settings: spec,
+        settingsRules: rules,
+        configure: (s) => void seen.push(s.values),
+      },
+      env,
+    );
+    return { ...result, seen };
+  }
+
+  it('prefixes a keyed problem with the variable and an unkeyed one with the module', () => {
+    const r = run(
+      [new Custom([{ key: 'N', message: 'too big' }, { message: 'whole thing is off' }])],
+      { ORRERY_TASKS__N: '4' },
+    );
+    expect(r.problems).toEqual([
+      'ORRERY_TASKS__N: too big',
+      'module tasks settings: whole thing is off',
+    ]);
+    expect(r.seen).toEqual([]);
+  });
+
+  it('accepts a single problem and no problem', () => {
+    expect(run([new Custom({ message: 'x' })], { ORRERY_TASKS__N: '4' }).problems).toHaveLength(1);
+    const ok = new Custom(undefined);
+    const r = run([ok], { ORRERY_TASKS__N: '4' });
+    expect(r.problems).toEqual([]);
+    expect(r.seen).toHaveLength(1);
+  });
+
+  it('passes exactly the declared keys, parsed', () => {
+    let got: unknown;
+    class Spy extends SettingsRule<typeof spec, 'A' | 'N'> {
+      readonly keys = ['A' as const, 'N' as const];
+      check(values: { readonly A: string | undefined; readonly N: number }) {
+        got = values;
+        return undefined;
+      }
+    }
+    run([new Spy()], { ORRERY_TASKS__N: '4', ORRERY_TASKS__B: 'b' });
+    expect(got).toEqual({ A: undefined, N: 4 });
+  });
+
+  it('skips a rule whose key failed, but still runs the others', () => {
+    const r = run(
+      [
+        new Custom({ message: 'never' }),
+        new (class extends SettingsRule<typeof spec, 'A'> {
+          readonly keys = ['A' as const];
+          check() {
+            return { message: 'A rule ran' };
+          }
+        })(),
+      ],
+      { ORRERY_TASKS__N: 'nope' },
+    );
+    expect(r.problems).toHaveLength(2);
+    expect(r.problems[0]).toMatch(/^ORRERY_TASKS__N: /);
+    expect(r.problems[1]).toBe('module tasks settings: A rule ran');
+  });
+
+  it('skips a rule naming an undeclared key', () => {
+    const rule = new (class extends SettingsRule<SettingsSpec, string> {
+      readonly keys = ['NOPE'];
+      check() {
+        return { message: 'never' };
+      }
+    })();
+    expect(run([rule], { ORRERY_TASKS__N: '1' }).problems).toEqual([]);
+  });
+
+  it('reports a throwing rule as one problem and keeps the cause', () => {
+    const boom = new Error('kaput');
+    class Thrower extends SettingsRule<typeof spec, 'N'> {
+      readonly keys = ['N' as const];
+      check(): undefined {
+        throw boom;
+      }
+    }
+    const r = run([new Thrower()], { ORRERY_TASKS__N: '1' });
+    expect(r.problems).toEqual(['module tasks: settings rule Thrower failed: kaput']);
+    expect(r.causes).toEqual([boom]);
+    expect(r.seen).toEqual([]);
+  });
+
+  it('reports key problems and rule problems together', () => {
+    const r = run([new RequiredTogether('A', 'B'), new Custom({ message: 'bad N' })], {
+      ORRERY_TASKS__A: 'a',
+    });
+    expect(r.problems).toEqual([
+      'ORRERY_TASKS__N is required by module tasks',
+      'module tasks settings: A and B must be set together',
+    ]);
+  });
+
+  describe('RequiredTogether', () => {
+    const env = { ORRERY_TASKS__N: '1' };
+    it('accepts none set and all set', () => {
+      expect(run([new RequiredTogether('A', 'B')], env).problems).toEqual([]);
+      expect(
+        run([new RequiredTogether('A', 'B')], {
+          ...env,
+          ORRERY_TASKS__A: 'a',
+          ORRERY_TASKS__B: 'b',
+        }).problems,
+      ).toEqual([]);
+    });
+
+    it('reports some-but-not-all', () => {
+      const r = run([new RequiredTogether('A', 'B')], { ...env, ORRERY_TASKS__B: 'b' });
+      expect(r.problems).toEqual(['module tasks settings: A and B must be set together']);
+    });
+
+    it('works for three keys and exposes keys', () => {
+      const rule = new RequiredTogether('A', 'B', 'N');
+      expect(rule.keys).toEqual(['A', 'B', 'N']);
+      expect(run([rule], { ORRERY_TASKS__A: 'a', ORRERY_TASKS__N: '1' }).problems).toEqual([
+        'module tasks settings: A and B and N must be set together',
+      ]);
+    });
+  });
+});
+
+describe('unknown variable warnings', () => {
+  const spec = { VIKUNJA_URL: z.string(), TTL: z.string().optional() };
+  const base = { ORRERY_TASKS__VIKUNJA_URL: 'http://v' };
+  const mod = { name: 'tasks', settings: spec };
+
+  it('warns about an undeclared variable and suggests a close declared key', () => {
+    const { warnings } = configureModule(mod, { ...base, ORRERY_TASKS__VIKUNJA_UEL: 'x' });
+    expect(warnings).toEqual([
+      'ORRERY_TASKS__VIKUNJA_UEL is set but module tasks does not declare it (did you mean ORRERY_TASKS__VIKUNJA_URL?)',
+    ]);
+  });
+
+  it('suggests a kit-owned key too', () => {
+    const { warnings } = configureModule(mod, { ...base, ORRERY_TASKS__PROT: '1' });
+    expect(warnings).toEqual([
+      'ORRERY_TASKS__PROT is set but module tasks does not declare it (did you mean ORRERY_TASKS__PORT?)',
+    ]);
+  });
+
+  it('gives no suggestion when nothing is close, and warns for blank values too', () => {
+    const { warnings } = configureModule(mod, { ...base, ORRERY_TASKS__SOMETHING_FAR: '' });
+    expect(warnings).toEqual([
+      'ORRERY_TASKS__SOMETHING_FAR is set but module tasks does not declare it',
+    ]);
+  });
+
+  it('does not warn about declared or kit-owned variables, or other modules', () => {
+    const { warnings } = configureModule(mod, {
+      ...base,
+      ORRERY_TASKS__TTL: '1',
+      ORRERY_TASKS__PORT: '4101',
+      ORRERY_TASKS__PUBLIC_URL: 'https://t',
+      ORRERY_TASKS__VALKEY_USER: 'u',
+      ORRERY_OTHER__X: 'y',
+      ORRERY_TASKS_2__X: 'y',
+    });
+    expect(warnings).toEqual([]);
+  });
+
+  it('still warns when validation failed', () => {
+    const r = configureModule(mod, { ORRERY_TASKS__VIKUNJA_ULR: 'secretvalue' });
+    expect(r.problems).toHaveLength(1);
+    expect(r.warnings).toHaveLength(1);
+    expect(r.warnings.join() + r.problems.join()).not.toContain('secretvalue');
+  });
+
+  it('without a spec, tracks keys read through get/require', () => {
+    const { warnings } = configureModule(
+      {
+        name: 'tasks',
+        configure: (s) => {
+          s.require('URL');
+          s.get('TTL');
+          s.get('UNSET_ONE', 'd');
+        },
+      },
+      {
+        ORRERY_TASKS__URL: 'x',
+        ORRERY_TASKS__TTL: '1',
+        ORRERY_TASKS__TLL_DAYS: '2',
+        ORRERY_TASKS__UEL: 'z',
+      },
+    );
+    expect(warnings).toEqual([
+      'ORRERY_TASKS__TLL_DAYS is set but module tasks does not declare it',
+      'ORRERY_TASKS__UEL is set but module tasks does not declare it (did you mean ORRERY_TASKS__URL?)',
+    ]);
+  });
+
+  it('without a spec or configure, warns about every non-kit-owned variable', () => {
+    const { warnings } = configureModule(
+      { name: 'tasks' },
+      { ORRERY_TASKS__A_THING: '1', ORRERY_TASKS__PORT: '1' },
+    );
+    expect(warnings).toEqual(['ORRERY_TASKS__A_THING is set but module tasks does not declare it']);
+  });
+
+  it('without a spec, skips warnings when configure threw before reading everything', () => {
+    const { warnings } = configureModule(
+      { name: 'tasks', configure: (s) => void s.require('URL') },
+      { ORRERY_TASKS__OTHER: '1' },
+    );
+    expect(warnings).toEqual([]);
   });
 });

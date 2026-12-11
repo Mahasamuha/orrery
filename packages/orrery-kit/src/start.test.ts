@@ -296,6 +296,37 @@ describe('startOrrery selection and validation', () => {
   });
 });
 
+describe('startOrrery unknown variable warnings', () => {
+  it('warns about process-wide and module variables nothing reads, never failing', async () => {
+    const { env } = await setup(['alpha']);
+    const opts = baseOptions(
+      [makeManifest('alpha', { configure: (s) => void s.get('URL') }), makeManifest('beta')],
+      {
+        ...env,
+        ORRERY_LOG_LVEL: 'debug',
+        ORRERY_SOMETHING_ELSE_ENTIRELY: 'x',
+        ORRERY_GAMMA__PORT: '1',
+        ORRERY_BETA__PORT: '1',
+        ORRERY_ALPHA__UEL: 'secretvalue',
+      },
+    );
+    await start(opts);
+    const messages = opts.warn.mock.calls.map((c) => c[1] as string);
+    expect(messages).toContain(
+      'ORRERY_LOG_LVEL is set but orrery does not read it (did you mean ORRERY_LOG_LEVEL?)',
+    );
+    expect(messages).toContain('ORRERY_SOMETHING_ELSE_ENTIRELY is set but orrery does not read it');
+    expect(messages).toContain(
+      'ORRERY_GAMMA__PORT is set but there is no module GAMMA in this image',
+    );
+    expect(messages).toContain(
+      'ORRERY_ALPHA__UEL is set but module alpha does not declare it (did you mean ORRERY_ALPHA__URL?)',
+    );
+    expect(messages.some((m) => m.includes('BETA'))).toBe(false);
+    expect(messages.join()).not.toContain('secretvalue');
+  });
+});
+
 describe('startOrrery module settings', () => {
   it('hands configure the trimmed value of ORRERY_<NAME>__<key>', async () => {
     const { env } = await setup(['alpha']);

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { ConfigError, envPrefix, parseRuntimeConfig } from './config.js';
+import { readFileSync } from 'node:fs';
+import {
+  ConfigError,
+  PROCESS_ENV_VARS,
+  envPrefix,
+  parseRuntimeConfig,
+  unknownProcessEnvWarnings,
+} from './config.js';
 import { DEFAULT_LINK_FLOW_TTL_MS, DEFAULT_LINK_TTL_MS } from './limits.js';
 
 const available = ['tasks', 'calendar', 'my-mod'];
@@ -454,5 +461,45 @@ describe('parseRuntimeConfig linking', () => {
       expect.stringContaining('ORRERY_LINK_TTL_MS must be an integer between 1 and 2147483647'),
       expect.stringContaining('ORRERY_LINK_FLOW_TTL_MS must be an integer between 1 and'),
     ]);
+  });
+});
+
+describe('unknownProcessEnvWarnings', () => {
+  it('warns about unknown process-wide variables, suggesting a close known one', () => {
+    expect(
+      unknownProcessEnvWarnings(
+        { ORRERY_MODULE: 'tasks', ORRERY_NOPE_NOPE: '1', ORRERY_MODULES: 'tasks', OTHER: 'x' },
+        ['tasks'],
+      ),
+    ).toEqual([
+      'ORRERY_MODULE is set but orrery does not read it (did you mean ORRERY_MODULES?)',
+      'ORRERY_NOPE_NOPE is set but orrery does not read it',
+    ]);
+  });
+
+  it('warns about variables of a module that is not in this image', () => {
+    expect(
+      unknownProcessEnvWarnings({ ORRERY_GAMMA__PORT: '1', ORRERY_TASKS__PORT: '2' }, ['tasks']),
+    ).toEqual(['ORRERY_GAMMA__PORT is set but there is no module GAMMA in this image']);
+  });
+
+  it('does not warn about available modules, selected or not', () => {
+    expect(
+      unknownProcessEnvWarnings({ ORRERY_TASKS__PORT: '1', ORRERY_MY_MOD__X: '2' }, [
+        'tasks',
+        'my-mod',
+      ]),
+    ).toEqual([]);
+  });
+
+  it('knows every ORRERY_ variable the kit sources read', () => {
+    const literal = /['"`](ORRERY_[A-Z0-9_]*[A-Z0-9])['"`]/g;
+    for (const file of ['config.ts', 'start.ts']) {
+      const src = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8');
+      for (const [, name] of src.matchAll(literal)) {
+        if (name === undefined || name.includes('__') || name.endsWith('_')) continue;
+        expect(PROCESS_ENV_VARS, `${file}: ${name}`).toContain(name);
+      }
+    }
   });
 });

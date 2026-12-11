@@ -20,7 +20,7 @@ Environment variables read by the module (the kit owns the generic `ORRERY_TASKS
 | `ORRERY_TASKS__IDENTITY_CLAIM`        | no       | unset   | Asterism identity-token claim holding the user's stable id. Set together with `IDENTITY_LINK_KEY`.                                                   |
 | `ORRERY_TASKS__IDENTITY_LINK_KEY`     | no       | unset   | Key under the Vikunja user's `extra_settings_links`. Set together with `IDENTITY_CLAIM`.                                                             |
 
-Invalid settings are all reported in one config error; values are never echoed.
+Invalid settings are all reported in one config error; values are never echoed. Declared as a per-key zod spec plus two rules (`tasksSettings` and `settingsRules` in `src/module.ts`). A mistyped `ORRERY_TASKS__*` variable produces a startup warning with a suggestion.
 
 **Identity binding.** When both identity settings are set, linking checks that the Vikunja account
 that logged in is the same person as the Orrery user: the account's

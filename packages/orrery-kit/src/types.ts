@@ -218,8 +218,36 @@ export type SchemaOutput<S extends StandardSchemaV1> = StandardSchemaV1.InferOut
 // Runtime config (parsed from env by config.ts)
 // ---------------------------------------------------------------------------
 
+/**
+ * A module's settings declaration: one Standard Schema (e.g. zod) per setting key, where the
+ * key is the part of `ORRERY_<NAME>__<key>` after the prefix.
+ *
+ * ```ts
+ * readonly settings = { VIKUNJA_URL: z.url(), TOKEN_TTL_DAYS: ttl.default(90) };
+ * ```
+ *
+ * Each schema receives the trimmed variable as a string, or `undefined` when it is unset or
+ * blank, so `.optional()` and `.default()` work. The input is always a string: use `z.coerce`
+ * or a transform for other types, and never `z.coerce.boolean()` (it turns `"false"` into
+ * `true`). Schemas must validate synchronously. Issue messages end up in startup logs, so a
+ * schema must not echo the value it rejected. Keys must match `^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*$`
+ * and may not be kit-owned (`PORT`, `HOST`, `PUBLIC_URL`, `MCP_PATH`, `AUDIENCE`,
+ * `SEAL_KEY_FILE`, `VALKEY_*`).
+ */
+export type SettingsSpec = Readonly<Record<string, StandardSchemaV1>>;
+
+/** The parsed output of each schema in a {@link SettingsSpec} (defaults applied, values coerced). */
+export type SettingsValues<S extends SettingsSpec> = {
+  readonly [K in keyof S]: StandardSchemaV1.InferOutput<S[K]>;
+};
+
 /** A module's own `ORRERY_<NAME>__<key>` environment settings (see `OrreryModule.configure`). */
-export interface ModuleSettings {
+export interface ModuleSettings<S extends SettingsSpec | undefined = undefined> {
+  /**
+   * The module's validated settings: the output of each schema in the module's `settings`
+   * spec, by key. `undefined` when the module declares no spec.
+   */
+  readonly values: S extends SettingsSpec ? SettingsValues<S> : undefined;
   /** `ORRERY_<NAME>__<key>`, trimmed; `undefined` when unset, empty or whitespace. */
   get(key: string): string | undefined;
   /** Same, but returns `defaultValue` when the variable is unset, empty or whitespace. */

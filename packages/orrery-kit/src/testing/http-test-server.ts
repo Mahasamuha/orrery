@@ -169,8 +169,8 @@ export async function createHttpTestServer<B>(
   opts: HttpTestServerOptions = {},
 ): Promise<HttpTestServer> {
   const loaded = loadManifest(manifest);
-  applySettings(loaded.module, opts.settings);
   const logs = createCapturingLogger();
+  applySettings(loaded.module, opts.settings, opts.logger ?? logs.logger);
   const credentials = opts.credentials ?? new FakeCredentialStore();
   const issuer = opts.issuer ?? 'https://asterism.test';
   const port = await freePort();

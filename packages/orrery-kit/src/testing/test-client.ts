@@ -1,16 +1,11 @@
 import { ConfigError, envPrefix } from '../config.js';
 import { configureModule } from '../settings.js';
 import { loadManifest } from '../manifest.js';
+import type { ConfigurableModule } from '../settings.js';
 import type { ModuleManifest } from '../manifest.js';
 import { buildModuleServer } from '../server.js';
 import type { ModuleServer } from '../server.js';
-import type {
-  CredentialStore,
-  LinkIssuer,
-  ModuleRuntimeConfig,
-  ModuleSettings,
-  OrreryLogger,
-} from '../types.js';
+import type { CredentialStore, LinkIssuer, ModuleRuntimeConfig, OrreryLogger } from '../types.js';
 import { createCapturingLogger } from './capturing-logger.js';
 import { FakeCredentialStore } from './fake-credential-store.js';
 import { FakeLinkIssuer } from './fake-link-issuer.js';
@@ -63,9 +58,9 @@ export function createTestClient<B>(
   opts: TestClientOptions = {},
 ): TestClient {
   const loaded = loadManifest(manifest);
-  applySettings(loaded.module, opts.settings);
-  const allScopes = loaded.module.scopes.map((s) => s.name);
   const logs = createCapturingLogger();
+  applySettings(loaded.module, opts.settings, opts.logger ?? logs.logger);
+  const allScopes = loaded.module.scopes.map((s) => s.name);
   const credentials = opts.credentials ?? new FakeCredentialStore();
   const linkIssuer = opts.linkIssuer ?? new FakeLinkIssuer();
 
@@ -147,15 +142,22 @@ export function createTestClient<B>(
   return forUser(opts.user ?? { sub: 'test-user' });
 }
 
-/** Runs `configure` over the settings record; throws ConfigError like startOrrery does. */
+/**
+ * Validates the settings record and runs `configure`; throws ConfigError like startOrrery does.
+ * Unknown-variable warnings go to `log` at warn level (the harness's capturing logger, `logs`,
+ * unless `opts.logger` was supplied).
+ */
 export function applySettings(
-  module: { readonly name: string; configure?(settings: ModuleSettings): void },
+  module: ConfigurableModule,
   settings: Record<string, string> = {},
+  log?: OrreryLogger,
 ): void {
   const prefix = envPrefix(module.name);
-  const { problems, causes } = configureModule(module, (envVar) =>
-    envVar.startsWith(prefix) ? settings[envVar.slice(prefix.length)] : undefined,
-  );
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(settings)) env[`${prefix}${key}`] = value;
+  const { problems, causes, warnings } = configureModule(module, env);
+  for (const warning of warnings) log?.warn({ module: module.name }, warning);
+
   if (problems.length > 0) {
     throw new ConfigError(problems, causes.length > 0 ? { cause: causes[0] } : undefined);
   }

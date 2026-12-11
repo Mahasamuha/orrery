@@ -364,4 +364,70 @@ describe('harness settings option', () => {
     expect(seen).toEqual(['http://b']);
     await expect(createHttpTestServer(configurable([]))).rejects.toBeInstanceOf(ConfigError);
   });
+
+  it('createTestClient validates a settings spec and reports every problem as ConfigError', () => {
+    const schema = { BACKEND_URL: z.string(), RETRIES: z.coerce.number().default(2) };
+    const seen: unknown[] = [];
+    class Typed extends OrreryModule<NotesBackend, typeof schema> {
+      readonly name = 'my-notes';
+      readonly displayName = 'Notes';
+      readonly scopes: readonly ScopeDefinition[] = [{ name: 'notes.read', description: 'r' }];
+      override readonly settings = schema;
+      createBackendClient(): NotesBackend {
+        return stub;
+      }
+
+      override configure(settings: ModuleSettings<typeof schema>): void {
+        seen.push(settings.values);
+      }
+    }
+    class Ping extends OrreryTool<z.ZodObject<Record<string, never>>, NotesBackend> {
+      readonly name = 'ping';
+      readonly description = 'ping';
+      readonly input = z.object({});
+      readonly requiredScopes = ['notes.read'];
+      override readonly needsCredential = false;
+      execute(): Promise<unknown> {
+        return Promise.resolve('pong');
+      }
+    }
+    const manifest = defineModule({ module: Typed, tools: [Ping] });
+    void createTestClient(manifest, { settings: { BACKEND_URL: 'http://b' } });
+    expect(seen).toEqual([{ BACKEND_URL: 'http://b', RETRIES: 2 }]);
+    expect(() => createTestClient(manifest)).toThrow(ConfigError);
+    expect(() => createTestClient(manifest)).toThrow(/ORRERY_MY_NOTES__BACKEND_URL is required/);
+  });
+
+  it('createTestClient logs unknown-variable warnings to the capturing logger', () => {
+    const schema = { BACKEND_URL: z.string() };
+    class Typed extends OrreryModule<NotesBackend, typeof schema> {
+      readonly name = 'my-notes';
+      readonly displayName = 'Notes';
+      readonly scopes: readonly ScopeDefinition[] = [{ name: 'notes.read', description: 'r' }];
+      override readonly settings = schema;
+      createBackendClient(): NotesBackend {
+        return stub;
+      }
+    }
+    class Ping extends OrreryTool<z.ZodObject<Record<string, never>>, NotesBackend> {
+      readonly name = 'ping';
+      readonly description = 'ping';
+      readonly input = z.object({});
+      readonly requiredScopes = ['notes.read'];
+      override readonly needsCredential = false;
+      execute(): Promise<unknown> {
+        return Promise.resolve('pong');
+      }
+    }
+    const client = createTestClient(defineModule({ module: Typed, tools: [Ping] }), {
+      settings: { BACKEND_URL: 'http://b', BACKEND_URK: 'http://b' },
+    });
+    expect(client.logs.entries).toEqual([
+      {
+        level: 'warn',
+        msg: 'ORRERY_MY_NOTES__BACKEND_URK is set but module my-notes does not declare it (did you mean ORRERY_MY_NOTES__BACKEND_URL?)',
+        fields: { module: 'my-notes' },
+      },
+    ]);
+  });
 });

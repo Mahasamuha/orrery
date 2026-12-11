@@ -89,7 +89,7 @@ Per module:
 | `ORRERY_<NAME>__VALKEY_PASSWORD`      | alternative to the file  | -                        | Inline password; local development only. Must not be blank.                                                                                                               |
 | `ORRERY_<NAME>__SEAL_KEY_FILE`        | with `ORRERY_VALKEY_URL` | -                        | Path to the module's X25519 private seal key (see [`orrery-keygen`](#orrery-keygen)).                                                                                     |
 
-Modules add their own `ORRERY_<NAME>__<key>` variables through [`configure`](/orrery/guide/settings/); the tasks module's are listed on [its page](/orrery/modules/tasks/). Every problem in the kit's own variables is reported at once in one `ConfigError`.
+Modules add their own `ORRERY_<NAME>__<key>` variables through [`configure`](/orrery/guide/settings/); the tasks module's are listed on [its page](/orrery/modules/tasks/). Every problem in the kit's own variables is reported at once in one `ConfigError`. Variables that nothing reads (a mistyped `ORRERY_VALKEY_URI`, an `ORRERY_<NAME>__*` key a module does not declare) are logged as warnings at startup with a closest-name suggestion; they never fail startup. See [Unknown variables](/orrery/guide/settings/#unknown-variables).
 
 ## Routes
 
@@ -105,10 +105,10 @@ Each module server listens on its own port:
 `startOrrery` fails closed: any step that fails stops startup, rolls back what was opened, and rejects.
 
 1. Read each manifest's module name; duplicate names are rejected.
-2. Parse and validate the kit's own configuration from `env`. All problems are reported together in one `ConfigError`.
+2. Parse and validate the kit's own configuration from `env`. All problems are reported together in one `ConfigError`. Then warn about unknown `ORRERY_*` variables: names the kit does not read, and `ORRERY_<X>__*` where `<X>` is not a module in the image (available but unselected modules are not flagged).
 3. Check `MCP_TRANSPORT`.
 4. Load the selected manifests (validates tools, scopes and linking hooks). Every broken manifest is reported at once.
-5. Run each module's [`configure(settings)`](/orrery/guide/settings/). Every setting problem, across modules, is reported in one `ConfigError`.
+5. Validate each module's [settings](/orrery/guide/settings/) (per-key schemas, then rules), then run its `configure(settings)` if that passed. Every setting problem, across modules, is reported in one `ConfigError`. Module-level unknown-variable warnings are logged here.
 6. Check that `ORRERY_LINK_CLIENT_ID` is set if Valkey is available and a selected module has credential tools.
 7. Resolve the worker id, then install the signal handlers (before any Valkey connection, so a `SIGTERM` during startup rolls back).
 8. Open every module's Valkey connection and build its server. If one fails, the connections already opened are closed.

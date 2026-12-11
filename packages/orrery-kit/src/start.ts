@@ -8,7 +8,12 @@ import { hostname } from 'node:os';
 import { createVerifier } from '@mahasamuha/asterism-verify';
 import type { Verifier } from '@mahasamuha/asterism-verify';
 import type { FastMCP, RemoteAuthProvider, TokenVerifier } from '@prefecthq/fastmcp-ts/server';
-import { ConfigError, parseRuntimeConfig, validateShutdownTimings } from './config.js';
+import {
+  ConfigError,
+  parseRuntimeConfig,
+  unknownProcessEnvWarnings,
+  validateShutdownTimings,
+} from './config.js';
 import { logErrorChain } from './errors/index.js';
 import { createLogger } from './logging.js';
 import { createAsterismClient } from './link/asterism-client.js';
@@ -218,6 +223,7 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
     'stopTimeoutMs',
   );
   if (timingProblems.length > 0) throw new ConfigError(timingProblems);
+  for (const warning of unknownProcessEnvWarnings(env, names)) log.warn({}, warning);
   const exit = opts.exit ?? ((code: number): void => process.exit(code));
 
   // fastmcp's run() reads process.env.MCP_TRANSPORT (not opts.env) and lets it override the
@@ -256,9 +262,10 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
   const settingsProblems: string[] = [];
   const settingsCauses: unknown[] = [];
   for (const { loaded } of loadedModules) {
-    const result = configureModule(loaded.module, (key) => env[key]);
+    const result = configureModule(loaded.module, env);
     settingsProblems.push(...result.problems);
     settingsCauses.push(...result.causes);
+    for (const warning of result.warnings) log.warn({ module: loaded.module.name }, warning);
   }
   if (settingsProblems.length > 0) {
     throw new ConfigError(

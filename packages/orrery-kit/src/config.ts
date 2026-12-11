@@ -1,4 +1,5 @@
 import { MODULE_NAME_RE } from './names.js';
+import { closestMatch } from './suggest.js';
 import { DEFAULT_LINK_FLOW_TTL_MS, DEFAULT_LINK_TTL_MS, MAX_TIMER_MS } from './limits.js';
 import type { ModuleRuntimeConfig, ModuleValkeyConfig, OrreryRuntimeConfig } from './types.js';
 
@@ -164,6 +165,47 @@ export const KIT_OWNED_MODULE_KEYS: readonly string[] = [
 ];
 /** Every per-module key starting with this is kit-owned (Valkey credentials). */
 export const KIT_OWNED_MODULE_KEY_PREFIX = 'VALKEY_';
+
+/** Every process-wide `ORRERY_*` variable the kit reads (those without a `__`). */
+export const PROCESS_ENV_VARS: readonly string[] = [
+  'ORRERY_MODULES',
+  'ORRERY_ASTERISM_ISSUER',
+  'ORRERY_SHUTDOWN_DRAIN_MS',
+  'ORRERY_SHUTDOWN_TIMEOUT_MS',
+  'ORRERY_LOG_LEVEL',
+  'ORRERY_VALKEY_URL',
+  'ORRERY_LINK_CLIENT_ID',
+  'ORRERY_LINK_TTL_MS',
+  'ORRERY_LINK_FLOW_TTL_MS',
+  'ORRERY_WORKER_ID',
+  'ORRERY_ADVERTISE_HOST',
+];
+
+/**
+ * Warnings (never failures) about `ORRERY_*` variables nothing will read: a variable without
+ * `__` that the kit does not know (with a suggestion within two edits), and an
+ * `ORRERY_<X>__*` variable where `<X>` is none of `moduleNames` (the modules in this image;
+ * modules available but not selected in `ORRERY_MODULES` are not flagged). Names only, never values.
+ */
+export function unknownProcessEnvWarnings(env: Env, moduleNames: readonly string[]): string[] {
+  const modulePrefixes = moduleNames.map(envPrefix);
+  const warnings: string[] = [];
+  for (const envVar of Object.keys(env)) {
+    if (!envVar.startsWith('ORRERY_')) continue;
+    const split = envVar.indexOf('__');
+    if (split === -1) {
+      if (PROCESS_ENV_VARS.includes(envVar)) continue;
+      const hint = closestMatch(envVar, PROCESS_ENV_VARS);
+      warnings.push(
+        `${envVar} is set but orrery does not read it${hint ? ` (did you mean ${hint}?)` : ''}`,
+      );
+    } else if (!modulePrefixes.some((prefix) => envVar.startsWith(prefix))) {
+      const x = envVar.slice('ORRERY_'.length, split);
+      warnings.push(`${envVar} is set but there is no module ${x} in this image`);
+    }
+  }
+  return warnings;
+}
 
 function parseModule(
   name: string,
