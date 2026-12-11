@@ -48,7 +48,12 @@ function makeDeps(
     get: (k) => Promise.resolve(data.get(k)),
     set: (k, v) => {
       data.set(k, v);
-      return Promise.resolve();
+      return Promise.resolve(true);
+    },
+    getDel: (k) => {
+      const v = data.get(k);
+      data.delete(k);
+      return Promise.resolve(v);
     },
     del: (k) => Promise.resolve(data.delete(k) ? 1 : 0),
     ping,
@@ -96,6 +101,25 @@ describe('openModulePorts', () => {
     expect(keysWritten.some((k) => k.startsWith('traefik/http/services/tasks/'))).toBe(true);
     expect(keysWritten.some((k) => k.startsWith('tasks:cred:'))).toBe(true);
     expect((await ports.credentials.get('u1'))?.secret).toBe('s');
+  });
+
+  it('wires a link store under the module prefix and rejects bad TTL overrides', async () => {
+    const d = makeDeps();
+    const ports = await openModulePorts(
+      'redis://v:6379',
+      moduleConfig({ value: 'p' }),
+      fakeLogger().logger,
+      d,
+    );
+    const id = await ports.linkStore.createLinkState('u1');
+    expect([...d.data.keys()]).toContain(`tasks:link:${id}`);
+    expect((await ports.linkStore.consumeLinkState(id))?.sub).toBe('u1');
+    await expect(
+      openModulePorts('redis://v:6379', moduleConfig({ value: 'p' }), fakeLogger().logger, {
+        ...makeDeps(),
+        linkTtlMs: 0,
+      }),
+    ).rejects.toThrow(/linkTtlMs/);
   });
 
   it('forwards onFatal to connect', async () => {

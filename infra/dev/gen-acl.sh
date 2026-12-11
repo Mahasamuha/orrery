@@ -17,8 +17,8 @@ cat > users.acl <<EOF
 user default off
 user admin on #$(sha "$VALKEY_ADMIN_PASSWORD") ~* &* +@all
 user traefik on #$(sha "$VALKEY_TRAEFIK_PASSWORD") resetkeys ~traefik/* resetchannels &__keyspace*:traefik* -@all +get +mget +scan +exists +psubscribe +ping +hello +client|setinfo
-user mod-tasks on #$(sha "$VALKEY_MOD_TASKS_PASSWORD") resetkeys ~tasks:* ~traefik/http/services/tasks/loadbalancer/servers/* -@all +get +set +del +exists +expire +ping +hello +client|setinfo
-user mod-calendar on #$(sha "$VALKEY_MOD_CALENDAR_PASSWORD") resetkeys ~calendar:* ~traefik/http/services/calendar/loadbalancer/servers/* -@all +get +set +del +exists +expire +ping +hello +client|setinfo
+user mod-tasks on #$(sha "$VALKEY_MOD_TASKS_PASSWORD") resetkeys ~tasks:* ~traefik/http/services/tasks/loadbalancer/servers/* -@all +get +set +getdel +del +exists +expire +ping +hello +client|setinfo
+user mod-calendar on #$(sha "$VALKEY_MOD_CALENDAR_PASSWORD") resetkeys ~calendar:* ~traefik/http/services/calendar/loadbalancer/servers/* -@all +get +set +getdel +del +exists +expire +ping +hello +client|setinfo
 EOF
 chmod 644 users.acl
 echo "wrote users.acl (admin: all keys/commands - spike only)"

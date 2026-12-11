@@ -20,19 +20,19 @@ describe('errorChain / serializeChain', () => {
     const chain = serializeChain(c);
     expect(chain.map((s) => s.message)).toEqual([c.message, 'b', 'a']);
     expect(chain[0]?.name).toBe('InternalError');
-    expect(chain[0]?.code).toBe('INTERNAL');
+    expect(chain[0]?.errorCode).toBe('INTERNAL');
     expect(chain[1]?.stack).toBe(b.stack);
     expect(chain[2]?.stack).toBe(a.stack);
   });
 
   it('picks up code, reason and status', () => {
     const e = Object.assign(new Error('x'), { code: 'E1', reason: 'because', status: 502 });
-    expect(serializeChain(e)[0]).toMatchObject({ code: 'E1', reason: 'because', status: 502 });
+    expect(serializeChain(e)[0]).toMatchObject({ errorCode: 'E1', reason: 'because', status: 502 });
     expect(serializeChain(new BackendHttpError(404, 'nf'))[0]?.status).toBe(404);
     const odd = Object.assign(new Error('x'), { code: 5, status: 'no' });
     const s = serializeChain(odd)[0];
     expect(s).toBeDefined();
-    expect(s).not.toHaveProperty('code');
+    expect(s).not.toHaveProperty('errorCode');
     expect(s).not.toHaveProperty('status');
   });
 
@@ -197,9 +197,26 @@ describe('scrubSecrets', () => {
     'secret',
     'sig',
     'signature',
+    'code',
+    'state',
+    'code_verifier',
+    's',
   ])('redacts the %s query param', (name) => {
     expect(scrubSecrets(`https://h/x?a=1&${name}=s3cr3t&b=2`)).toBe(
       `https://h/x?a=1&${name}=[REDACTED]&b=2`,
+    );
+  });
+
+  it('redacts s as a first param and leaves look-alike names alone', () => {
+    expect(scrubSecrets('https://h/link?s=abc123&x=1')).toBe('https://h/link?s=[REDACTED]&x=1');
+    expect(scrubSecrets('https://h/x?ids=1&classes=2&status=ok')).toBe(
+      'https://h/x?ids=1&classes=2&status=ok',
+    );
+  });
+
+  it('redacts the link cookie value', () => {
+    expect(scrubSecrets('cookie: a=1; __Host-orrery-link=abc.def; b=2')).toBe(
+      'cookie: a=1; __Host-orrery-link=[REDACTED]; b=2',
     );
   });
 

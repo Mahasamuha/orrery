@@ -21,9 +21,10 @@ import { freePort } from '../testing/http-test-server.js';
 import { mcpHeaders, rpcBody } from '../testing/rpc.js';
 import { OrreryTool } from '../tool.js';
 import type { ModuleRuntimeConfig, ModuleValkeyConfig, OrreryLogger } from '../types.js';
-import type { ScopeDefinition } from '../types.js';
+import type { BackendCredential, LinkStep, ScopeDefinition } from '../types.js';
 import { SealedCredentialStore, credentialKey } from './credential-store.js';
 import type { KvClient } from './kv.js';
+import { ValkeyLinkStore, linkFlowKey, linkStateKey } from './link-store.js';
 import { openModulePorts } from './module-ports.js';
 import { connectKv } from './node-redis-client.js';
 import { ValkeyWorkerRegistry, workerServerKey } from './worker-registry.js';
@@ -219,6 +220,89 @@ describe.skipIf(!process.env['ORRERY_IT_VALKEY_URL'])('Valkey integration', () =
     });
   });
 
+  describe('link store', () => {
+    // Wraps id generation so created keys are cleaned up afterwards.
+    function idFactory(): () => string {
+      return () => {
+        const id = randomBytes(32).toString('base64url');
+        createdKeys.add(linkStateKey('tasks', id));
+        createdKeys.add(linkFlowKey('tasks', id));
+        return id;
+      };
+    }
+
+    async function openStore() {
+      const kv = await connectTracked('mod-tasks', TASKS_PW);
+      const store = new ValkeyLinkStore({
+        kv,
+        module: 'tasks',
+        linkTtlMs: 60_000,
+        flowTtlMs: 120_000,
+        randomId: idFactory(),
+      });
+      return { kv, store };
+    }
+
+    it('creates, peeks and consumes a link state once, with a PX TTL', async () => {
+      const { store } = await openStore();
+      const id = await store.createLinkState(`it-${RUN}-link`);
+      const ttl = await admin.pTTL(linkStateKey('tasks', id));
+      expect(ttl).toBeGreaterThan(0);
+      expect(ttl).toBeLessThanOrEqual(60_000);
+      expect((await store.peekLinkState(id))?.sub).toBe(`it-${RUN}-link`);
+      expect((await store.consumeLinkState(id))?.sub).toBe(`it-${RUN}-link`);
+      expect(await store.consumeLinkState(id)).toBeUndefined();
+      expect(await admin.get(linkStateKey('tasks', id))).toBeNull();
+    });
+
+    it('round trips a flow with its own TTL', async () => {
+      const { store } = await openStore();
+      const flow = {
+        phase: 'backend',
+        sub: `it-${RUN}-flow`,
+        claims: { email: 'a@example.com' },
+        scratch: { n: 1 },
+      } as const;
+      const id = await store.createFlow(flow);
+      const ttl = await admin.pTTL(linkFlowKey('tasks', id));
+      expect(ttl).toBeGreaterThan(60_000);
+      expect(ttl).toBeLessThanOrEqual(120_000);
+      expect(await store.consumeFlow(id)).toEqual(flow);
+      expect(await store.consumeFlow(id)).toBeUndefined();
+    });
+
+    it('NX prevents overwriting an existing key (collision twice throws)', async () => {
+      const kv = await connectTracked('mod-tasks', TASKS_PW);
+      const fixed = randomBytes(32).toString('base64url');
+      const store = new ValkeyLinkStore({
+        kv,
+        module: 'tasks',
+        linkTtlMs: 60_000,
+        flowTtlMs: 60_000,
+        randomId: () => fixed,
+      });
+      const key = track(linkStateKey('tasks', fixed));
+      await store.createLinkState(`it-${RUN}-first`);
+      await expect(store.createLinkState(`it-${RUN}-second`)).rejects.toThrow(/unique/);
+      expect(JSON.parse((await admin.get(key)) ?? '{}')).toMatchObject({ sub: `it-${RUN}-first` });
+      expect(await kv.set(key, 'x', { nx: true })).toBe(false);
+    });
+
+    it("lets mod-tasks GETDEL its own keys but not mod-calendar's (NOPERM)", async () => {
+      const kv = await connectTracked('mod-tasks', TASKS_PW);
+      const own = track(`tasks:link:it-${RUN}-getdel`);
+      await kv.set(own, 'v', { pxMs: 60_000 });
+      expect(await kv.getDel(own)).toBe('v');
+      expect(await kv.getDel(own)).toBeUndefined();
+
+      const foreign = track(`calendar:link:it-${RUN}-getdel`);
+      await admin.set(foreign, 'v', { expiration: { type: 'PX', value: 60_000 } });
+      const err = await rejection(kv.getDel(foreign));
+      expect(chainText(err)).toContain('NOPERM');
+      expect(await admin.get(foreign)).toBe('v');
+    });
+  });
+
   describe('isolation', () => {
     it("denies mod-tasks access to mod-calendar's credential keys (NOPERM, not undefined)", async () => {
       const calendarKv = await connectTracked('mod-calendar', CALENDAR_PW);
@@ -297,6 +381,13 @@ describe.skipIf(!process.env['ORRERY_IT_VALKEY_URL'])('Valkey integration', () =
       readonly scopes: readonly ScopeDefinition[] = [{ name: 'tasks.read', description: 'read' }];
       createBackendClient(credential: { secret: string }): unknown {
         return { secretLength: credential.secret.length };
+      }
+      // Linking itself is covered by link-http.test.ts; these only satisfy the manifest rule.
+      override startLink(): Promise<LinkStep> {
+        return Promise.resolve({ redirect: 'https://backend.example.test/authorize' });
+      }
+      override completeLink(): Promise<BackendCredential> {
+        return Promise.resolve({ secret: 'linked' });
       }
     }
     class SecretLengthTool extends OrreryTool<z.ZodObject<Record<string, never>>> {
@@ -384,6 +475,7 @@ describe.skipIf(!process.env['ORRERY_IT_VALKEY_URL'])('Valkey integration', () =
         env: {
           ORRERY_MODULES: 'tasks',
           ORRERY_ASTERISM_ISSUER: 'https://asterism.example.test',
+          ORRERY_LINK_CLIENT_ID: 'orrery-link',
           ORRERY_ADVERTISE_HOST: '127.0.0.1',
           ORRERY_WORKER_ID: workerId,
           ORRERY_VALKEY_URL: URL_ENV,

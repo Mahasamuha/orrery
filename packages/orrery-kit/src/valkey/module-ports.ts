@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { loadKeyPairFromFile, publicKeyFingerprint } from '../crypto/keys.js';
 import type {
   CredentialStore,
+  LinkStore,
   ModuleRuntimeConfig,
   ModuleValkeyConfig,
   OrreryLogger,
@@ -14,11 +15,13 @@ import type {
 import { SealedCredentialStore } from './credential-store.js';
 import type { KvClient } from './kv.js';
 import { connectKv } from './node-redis-client.js';
+import { DEFAULT_LINK_FLOW_TTL_MS, DEFAULT_LINK_TTL_MS, ValkeyLinkStore } from './link-store.js';
 import { ValkeyWorkerRegistry } from './worker-registry.js';
 
 export interface ModulePorts {
   readonly credentials: CredentialStore;
   readonly registry: WorkerRegistry;
+  readonly linkStore: LinkStore;
   close(): Promise<void>;
 }
 
@@ -29,6 +32,10 @@ export interface ModulePortsDeps {
   readonly readFile?: (path: string) => Promise<string>;
   /** Forwarded to connect: credentials rejected after a successful connect. */
   readonly onFatal?: (err: Error) => void;
+  /** Link state TTL. Default DEFAULT_LINK_TTL_MS. */
+  readonly linkTtlMs?: number;
+  /** Link flow TTL. Default DEFAULT_LINK_FLOW_TTL_MS. */
+  readonly flowTtlMs?: number;
 }
 
 async function resolvePassword(
@@ -87,6 +94,12 @@ export async function openModulePorts(
   return {
     credentials: new SealedCredentialStore({ kv, module: name, keys, log }),
     registry: new ValkeyWorkerRegistry(kv, log),
+    linkStore: new ValkeyLinkStore({
+      kv,
+      module: name,
+      linkTtlMs: deps.linkTtlMs ?? DEFAULT_LINK_TTL_MS,
+      flowTtlMs: deps.flowTtlMs ?? DEFAULT_LINK_FLOW_TTL_MS,
+    }),
     close: () => kv.close(),
   };
 }

@@ -103,7 +103,7 @@ function resolveError<B>(
       logErrorChain(
         log,
         err,
-        { mapper: level, code: mapped.code },
+        { mapper: level, errorCode: mapped.code },
         'error mapper did not keep original as cause; original follows',
       );
     }
@@ -129,7 +129,7 @@ async function withLinkUrl(
     return resolved.withLinkUrl(await issuer.issueLinkUrl(sub));
   } catch (issuerErr) {
     logErrorChain(log, issuerErr, {}, 'could not issue link URL');
-    log.warn({ code: resolved.code }, 'rendering link error without a link URL');
+    log.warn({ errorCode: resolved.code }, 'rendering link error without a link URL');
     return resolved;
   }
 }
@@ -253,7 +253,7 @@ export function createToolHandler<B>(
         deps.shutdownSignal?.aborted === true && !timedOut,
       );
       resolved = await withLinkUrl(resolved, sub, deps.linkIssuer, log);
-      logErrorChain(log, resolved, { code: resolved.code }, 'tool call failed');
+      logErrorChain(log, resolved, { errorCode: resolved.code }, 'tool call failed');
       recordErrorChain(span, resolved);
       throw new RenderedToolError(
         renderError(resolved, { moduleDisplayName: deps.moduleDisplayName, correlationId }),

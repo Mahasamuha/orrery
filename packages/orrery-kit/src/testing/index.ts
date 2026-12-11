@@ -2,6 +2,7 @@ export { createFakeVerifier } from './fake-verifier.js';
 export type { FakeVerifier, FakeVerifierOptions, IssueOptions } from './fake-verifier.js';
 export { FakeCredentialStore } from './fake-credential-store.js';
 export type { CredentialStoreCall } from './fake-credential-store.js';
+export { FakeLinkStore } from './fake-link-store.js';
 export { FakeLinkIssuer } from './fake-link-issuer.js';
 export { createCapturingLogger } from './capturing-logger.js';
 export type { CapturingLogger, LogEntry } from './capturing-logger.js';

@@ -10,17 +10,20 @@ Per-module variables use the prefix `ORRERY_<NAME>_`, where `<NAME>` is the modu
 
 Process-wide:
 
-| Variable                     | Required | Default                     | Notes                                                                                                                                                                           |
-| ---------------------------- | -------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ORRERY_MODULES`             | yes      | -                           | Comma-separated module names to run; each must be in the image's `available` list, no duplicates.                                                                               |
-| `ORRERY_ASTERISM_ISSUER`     | yes      | -                           | Absolute URL; `https` only, except `localhost`, `127.0.0.1` and `[::1]` may use `http`.                                                                                         |
-| `ORRERY_LOG_LEVEL`           | no       | `info`                      | `debug`, `info`, `warn` or `error`.                                                                                                                                             |
-| `ORRERY_VALKEY_URL`          | no       | unset                       | `redis://` or `rediss://`, no credentials in the URL. Unset means stub credential store and registry (logs a warning). When set, every module needs its Valkey variables below. |
-| `ORRERY_WORKER_ID`           | no       | `<hostname>-<pid>-<random>` | Must match the worker-id pattern in `names.ts`.                                                                                                                                 |
-| `ORRERY_ADVERTISE_HOST`      | no       | OS hostname                 | Registered worker URL is `http://<advertise host>:<module port>`.                                                                                                               |
-| `ORRERY_SHUTDOWN_DRAIN_MS`   | no       | `3000`                      | Wait after deregistering, before aborting in-flight calls, so the router stops sending traffic. Must satisfy 0 <= drain < timeout.                                              |
-| `ORRERY_SHUTDOWN_TIMEOUT_MS` | no       | `30000`                     | Hard deadline for the whole shutdown; remaining cleanup is abandoned and logged, and a signal-initiated stop then exits the process. At most 2147483647.                        |
-| `MCP_TRANSPORT`              | no       | unset                       | Read from the real process environment by fastmcp. Must be unset or `http`; anything else aborts startup.                                                                       |
+| Variable                     | Required    | Default                     | Notes                                                                                                                                                                           |
+| ---------------------------- | ----------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ORRERY_MODULES`             | yes         | -                           | Comma-separated module names to run; each must be in the image's `available` list, no duplicates.                                                                               |
+| `ORRERY_ASTERISM_ISSUER`     | yes         | -                           | Absolute URL; `https` only, except `localhost`, `127.0.0.1` and `[::1]` may use `http`.                                                                                         |
+| `ORRERY_LOG_LEVEL`           | no          | `info`                      | `debug`, `info`, `warn` or `error`.                                                                                                                                             |
+| `ORRERY_VALKEY_URL`          | no          | unset                       | `redis://` or `rediss://`, no credentials in the URL. Unset means stub credential store and registry (logs a warning). When set, every module needs its Valkey variables below. |
+| `ORRERY_WORKER_ID`           | no          | `<hostname>-<pid>-<random>` | Must match the worker-id pattern in `names.ts`.                                                                                                                                 |
+| `ORRERY_ADVERTISE_HOST`      | no          | OS hostname                 | Registered worker URL is `http://<advertise host>:<module port>`.                                                                                                               |
+| `ORRERY_SHUTDOWN_DRAIN_MS`   | no          | `3000`                      | Wait after deregistering, before aborting in-flight calls, so the router stops sending traffic. Must satisfy 0 <= drain < timeout.                                              |
+| `ORRERY_SHUTDOWN_TIMEOUT_MS` | no          | `30000`                     | Hard deadline for the whole shutdown; remaining cleanup is abandoned and logged, and a signal-initiated stop then exits the process. At most 2147483647.                        |
+| `ORRERY_LINK_CLIENT_ID`      | conditional | -                           | Asterism client id of the "Orrery link" client. Required when Valkey is configured and a module has credential tools.                                                           |
+| `ORRERY_LINK_TTL_MS`         | no          | `900000`                    | Lifetime of the link state id carried in a tool error. Integer > 0 and at most 2147483647.                                                                                      |
+| `ORRERY_LINK_FLOW_TTL_MS`    | no          | `600000`                    | Lifetime of an in-progress link flow (start to backend callback). Integer > 0 and at most 2147483647.                                                                           |
+| `MCP_TRANSPORT`              | no          | unset                       | Read from the real process environment by fastmcp. Must be unset or `http`; anything else aborts startup.                                                                       |
 
 Per module:
 
@@ -48,8 +51,31 @@ Each module server listens on its own port:
 
 - `<MCP_PATH>` (default `/mcp`): MCP over stateless HTTP. Bearer token required; Host and Origin must match the public hostname. The Origin check is hostname-only (fastmcp), so an Origin on a different port of the same host passes it; the bearer token is still required.
 - `/health`: liveness probe, no auth.
-- `/link`: `501` stub until linking is built.
+- `/link`, `/link/start`, `/link/callback/identity`, `/link/callback/backend`: account linking, see [Linking](#linking). `501` when Valkey is not configured.
 - RFC 9728 protected-resource metadata: served by fastmcp's auth provider (names in `scopes_supported`). The edge app serves the public metadata.
+
+## Linking
+
+Modules whose tools need a per-user backend credential let users link their backend account through the browser. When a tool fails because the user has no credential, the error carries `https://<host>/link?s=<id>`. The flow:
+
+1. `/link?s=<id>` shows an interstitial naming the backend. The user confirms with a POST to `/link/start`, which consumes the state id, sets the `__Host-orrery-link` cookie and redirects to the Asterism authorize endpoint (PKCE, no scope).
+2. `/link/callback/identity` exchanges the code and checks the token's `sub` matches the user the state was issued for, then calls `module.startLink`, which redirects the browser to the backend.
+3. `/link/callback/backend` calls `module.completeLink`; the resulting credential is sealed and stored.
+
+A module implements:
+
+- `backendName`: shown on the interstitial ("Link your <backendName> account...").
+- `startLink(ctx)`: send the browser to the backend's own flow. It must return to `ctx.callbackUrl`.
+- `completeLink(ctx)`: turn the backend callback into a credential. Where the backend exposes it, check the backend account belongs to `ctx.user`; the kit cannot enforce that.
+- `revoke(credential)` (optional): revoke at the backend when a credential is removed.
+
+Routes: `GET /link`, `POST /link/start`, `GET /link/callback/identity`, `GET /link/callback/backend`.
+
+Deployment requirements:
+
+- Valkey. Without `ORRERY_VALKEY_URL` linking is off: `/link` answers `501` and link errors render without a URL.
+- An Asterism static client named "Orrery link": public, PKCE. Its redirect URIs must include each module's `https://<host>/link/callback/identity`; the worker logs the exact URI at startup. Set its id as `ORRERY_LINK_CLIENT_ID`.
+- The module's Valkey ACL needs `+getdel` (state ids and flows are consumed atomically).
 
 ## orrery-keygen
 

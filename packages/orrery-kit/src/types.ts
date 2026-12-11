@@ -238,6 +238,12 @@ export interface OrreryRuntimeConfig {
   readonly valkeyUrl?: string;
   /** Modules selected by ORRERY_MODULES, in order given. */
   readonly modules: readonly ModuleRuntimeConfig[];
+  /** ORRERY_LINK_CLIENT_ID: OAuth client id Orrery uses at Asterism for the /link identity step. */
+  readonly linkClientId?: string;
+  /** ORRERY_LINK_TTL_MS: how long a link URL stays valid. Default 900000. */
+  readonly linkTtlMs: number;
+  /** ORRERY_LINK_FLOW_TTL_MS: lifetime of one in-progress link flow and its cookie. Default 600000. */
+  readonly linkFlowTtlMs: number;
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
   /** ORRERY_SHUTDOWN_DRAIN_MS: wait after deregistering so the router stops sending traffic. Default 3000. */
   readonly shutdownDrainMs: number;

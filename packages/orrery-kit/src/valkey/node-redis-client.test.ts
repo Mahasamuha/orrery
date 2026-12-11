@@ -23,6 +23,7 @@ function setup(overrides: { connect?: Mock } = {}) {
     connect: vi.fn().mockResolvedValue(undefined),
     get: vi.fn(),
     set: vi.fn().mockResolvedValue('OK'),
+    getDel: vi.fn(),
     del: vi.fn(),
     ping: vi.fn().mockResolvedValue('PONG'),
     close: vi.fn().mockResolvedValue(undefined),
@@ -183,6 +184,38 @@ describe('connectKv', () => {
       expect(client.set).toHaveBeenCalledWith('k', 'v');
     });
 
+    it('set maps pxMs and nx to PX/NX options', async () => {
+      const { client, createClient } = setup();
+      const kv = await connectKv(opts, { createClient });
+      expect(await kv.set('k', 'v', { pxMs: 500, nx: true })).toBe(true);
+      expect(client.set).toHaveBeenLastCalledWith('k', 'v', {
+        condition: 'NX',
+        expiration: { type: 'PX', value: 500 },
+      });
+      await kv.set('k', 'v', { pxMs: 7 });
+      expect(client.set).toHaveBeenLastCalledWith('k', 'v', {
+        expiration: { type: 'PX', value: 7 },
+      });
+      await kv.set('k', 'v', { nx: true });
+      expect(client.set).toHaveBeenLastCalledWith('k', 'v', { condition: 'NX' });
+    });
+
+    it('set returns false when NX prevents the write', async () => {
+      const { client, createClient } = setup();
+      client.set.mockResolvedValue(null);
+      const kv = await connectKv(opts, { createClient });
+      expect(await kv.set('k', 'v', { nx: true })).toBe(false);
+    });
+
+    it('getDel maps null to undefined and passes values through', async () => {
+      const { client, createClient } = setup();
+      client.getDel.mockResolvedValueOnce(null).mockResolvedValueOnce('v');
+      const kv = await connectKv(opts, { createClient });
+      expect(await kv.getDel('a')).toBeUndefined();
+      expect(await kv.getDel('b')).toBe('v');
+      expect(client.getDel).toHaveBeenCalledWith('b');
+    });
+
     it('del returns the removed count', async () => {
       const { client, createClient } = setup();
       client.del.mockResolvedValue(1);
@@ -209,6 +242,7 @@ describe('connectKv', () => {
     it.each([
       ['get', (kv: KvClient) => kv.get('k')],
       ['set', (kv: KvClient) => kv.set('k', 'v')],
+      ['getDel', (kv: KvClient) => kv.getDel('k')],
       ['del', (kv: KvClient) => kv.del('k')],
       ['ping', (kv: KvClient) => kv.ping()],
     ] as const)('rejects %s that never settles after the default timeout', async (name, run) => {

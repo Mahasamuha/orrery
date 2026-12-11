@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { defineModule } from '../manifest.js';
 import { OrreryModule } from '../module.js';
 import { OrreryTool } from '../tool.js';
-import type { ScopeDefinition, ToolContext } from '../types.js';
+import type { BackendCredential, LinkStep, ScopeDefinition, ToolContext } from '../types.js';
 import {
   FakeCredentialStore,
   FakeLinkIssuer,
@@ -36,6 +36,14 @@ class NotesModule extends OrreryModule<NotesBackend> {
 
   createBackendClient(): NotesBackend {
     return stub;
+  }
+
+  override startLink(): Promise<LinkStep> {
+    return Promise.resolve({ redirect: 'https://backend.test/authorize' });
+  }
+
+  override completeLink(): Promise<BackendCredential> {
+    return Promise.resolve({ secret: 'linked' });
   }
 }
 

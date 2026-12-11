@@ -8,7 +8,8 @@ export interface SerializedError {
   name: string;
   message: string;
   stack?: string;
-  code?: string;
+  /** The error's own `code` property (e.g. ECONNREFUSED, LINK_REQUIRED), logged as `errorCode` so it never collides with an OAuth `code`. */
+  errorCode?: string;
   reason?: string;
   status?: number;
 }
@@ -48,7 +49,10 @@ export function errorChain(err: unknown): unknown[] {
 }
 
 const REDACTED = '[REDACTED]';
-const SECRET_PARAMS = 'token|access_token|api_key|apikey|key|password|secret|sig|signature';
+// Keep in step with SECRET_KEYS (log field names) in logging.ts. `s` is the /link state id and
+// only matches as a whole param name because the pattern is anchored on `[?&]` and `=`.
+const SECRET_PARAMS =
+  'token|access_token|api_key|apikey|key|password|secret|sig|signature|code|state|code_verifier|s';
 const SCRUBBERS: readonly [RegExp, string][] = [
   // Scheme match is case-sensitive and length-gated so prose ("basic validation failed") survives.
   [/\b([Bb]earer\s+)[A-Za-z0-9\-._~+/]{16,}=*/g, `$1${REDACTED}`],
@@ -56,6 +60,7 @@ const SCRUBBERS: readonly [RegExp, string][] = [
   // Bare JWTs (header.payload.signature) outside an Authorization header.
   [/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, REDACTED],
   [new RegExp(`([?&](?:${SECRET_PARAMS})=)[^&#\\s"']*`, 'gi'), `$1${REDACTED}`],
+  [/(\b__Host-orrery-link=)[^;\s,"']*/g, `$1${REDACTED}`],
   [/(\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@?#]*:)[^\s/@?#]*@/gi, `$1${REDACTED}@`],
 ];
 
@@ -76,7 +81,7 @@ function serializeOne(value: unknown): SerializedError {
   const out: SerializedError = { name: value.name, message: scrubSecrets(value.message) };
   if (value.stack !== undefined) out.stack = scrubSecrets(value.stack);
   const props = value as unknown as Record<string, unknown>;
-  if (typeof props['code'] === 'string') out.code = props['code'];
+  if (typeof props['code'] === 'string') out.errorCode = props['code'];
   if (typeof props['reason'] === 'string') out.reason = props['reason'];
   if (typeof props['status'] === 'number') out.status = props['status'];
   return out;

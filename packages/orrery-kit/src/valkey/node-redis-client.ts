@@ -1,18 +1,26 @@
 import { createClient } from 'redis';
 import type { OrreryLogger } from '../types.js';
-import type { KvClient, KvConnectionOptions } from './kv.js';
+import type { KvClient, KvConnectionOptions, KvSetOptions } from './kv.js';
 
 /** Max reconnect delay. */
 const MAX_BACKOFF_MS = 5000;
 const BASE_BACKOFF_MS = 50;
 export const DEFAULT_COMMAND_TIMEOUT_MS = 2000;
 
+/** The subset of node-redis SET options this adapter passes. */
+export interface RedisLikeSetOptions {
+  condition?: 'NX';
+  expiration?: { type: 'PX'; value: number };
+}
+
 /** The slice of the node-redis client this adapter uses. */
 export interface RedisLike {
   on(event: 'error', listener: (err: Error) => void): unknown;
   connect(): Promise<unknown>;
   get(key: string): Promise<string | null>;
-  set(key: string, value: string): Promise<unknown>;
+  /** Replies `'OK'`, or null when NX prevented the write. */
+  set(key: string, value: string, options?: RedisLikeSetOptions): Promise<unknown>;
+  getDel(key: string): Promise<string | null>;
   del(key: string): Promise<number>;
   ping(): Promise<string>;
   close(): Promise<void>;
@@ -100,6 +108,14 @@ async function withTimeout<T>(command: () => Promise<T>, ms: number): Promise<T>
   }
 }
 
+function toSetOptions(opts: KvSetOptions | undefined): RedisLikeSetOptions | undefined {
+  if (opts?.pxMs === undefined && opts?.nx !== true) return undefined;
+  return {
+    ...(opts.nx === true && { condition: 'NX' as const }),
+    ...(opts.pxMs !== undefined && { expiration: { type: 'PX' as const, value: opts.pxMs } }),
+  };
+}
+
 function assertNoUserinfo(url: string): void {
   let parsed: URL;
   try {
@@ -174,8 +190,16 @@ export async function connectKv(
     async get(key) {
       return (await withTimeout(() => client.get(key), timeoutMs)) ?? undefined;
     },
-    async set(key, value) {
-      await withTimeout(() => client.set(key, value), timeoutMs);
+    async set(key, value, setOpts) {
+      const options = toSetOptions(setOpts);
+      const reply = await withTimeout(
+        () => (options ? client.set(key, value, options) : client.set(key, value)),
+        timeoutMs,
+      );
+      return setOpts?.nx === true ? reply === 'OK' : true;
+    },
+    async getDel(key) {
+      return (await withTimeout(() => client.getDel(key), timeoutMs)) ?? undefined;
     },
     async del(key) {
       return withTimeout(() => client.del(key), timeoutMs);

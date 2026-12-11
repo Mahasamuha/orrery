@@ -85,6 +85,12 @@ function validateModule(mod: OrreryModule, label: string, problems: string[]): S
   if (typeof mod.createBackendClient !== 'function') {
     problems.push(`${label}: createBackendClient must be a function`);
   }
+  for (const hook of ['startLink', 'completeLink'] as const) {
+    const impl = (mod as unknown as Record<string, unknown>)[hook];
+    if (impl !== undefined && typeof impl !== 'function') {
+      problems.push(`${label}: ${hook}, if set, must be a function`);
+    }
+  }
   if (!Array.isArray(mod.scopes)) {
     problems.push(`${label}: scopes must be an array`);
     return declared;
@@ -188,6 +194,18 @@ export function loadManifest<B>(manifest: ModuleManifest<B>): LoadedModule<B> {
       seen.add(tool.name);
     }
     validateTool(tool, label, declared, problems);
+  }
+
+  // A tool that needs a credential is useless until the user can link one.
+  if (mod && tools.some((t) => t.needsCredential)) {
+    const missing = (['startLink', 'completeLink'] as const).filter(
+      (hook) => typeof (mod as unknown as Record<string, unknown>)[hook] !== 'function',
+    );
+    if (missing.length > 0) {
+      problems.push(
+        `${moduleLabel}: has tools that need a credential, so it must implement ${missing.join(' and ')}`,
+      );
+    }
   }
 
   if (problems.length > 0 || !mod) {

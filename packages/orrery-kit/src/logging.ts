@@ -2,6 +2,7 @@ import pino from 'pino';
 import type { OrreryLogger, OrreryRuntimeConfig } from './types.js';
 
 // pino wildcards match exactly one level each, so depth is spelled out (`*.*.x` = two deep).
+// Keep in step with SECRET_PARAMS (URL query params) in errors/chain.ts.
 const SECRET_KEYS = [
   'authorization',
   'password',
@@ -10,6 +11,16 @@ const SECRET_KEYS = [
   'apiKey',
   'credential',
   'token',
+  // Link capabilities and OAuth flow secrets. `code` is the OAuth authorization code; error
+  // codes are logged as `errorCode` (see errors/chain.ts) so they never collide with it.
+  'code',
+  'codeVerifier',
+  'code_verifier',
+  'pkceVerifier',
+  'oauthState',
+  'flowId',
+  'linkStateId',
+  'cookie',
 ];
 const REDACT_PATHS = [
   ...SECRET_KEYS,
@@ -17,6 +28,10 @@ const REDACT_PATHS = [
   ...SECRET_KEYS.map((k) => `*.*.${k}`),
   'headers.cookie',
   '*.headers.cookie',
+  'headers.setCookie',
+  '*.headers.setCookie',
+  'headers["set-cookie"]',
+  '*.headers["set-cookie"]',
 ];
 
 function wrap(logger: pino.Logger): OrreryLogger {

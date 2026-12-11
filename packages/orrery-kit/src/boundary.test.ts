@@ -462,7 +462,7 @@ describe('createToolHandler: error resolution', () => {
       tool: 'list_tasks',
       correlationId: '4bf92f35',
       sub: 'user-1',
-      code: 'INTERNAL',
+      errorCode: 'INTERNAL',
     });
   });
 

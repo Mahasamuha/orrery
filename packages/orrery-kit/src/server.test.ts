@@ -8,7 +8,14 @@ import type { ModuleServer } from './server.js';
 import { freePort, rawRequest } from './testing/http-test-server.js';
 import { mcpHeaders, rpcBody } from './testing/rpc.js';
 import { OrreryTool } from './tool.js';
-import type { CredentialStore, LinkIssuer, OrreryLogger, ScopeDefinition } from './types.js';
+import type {
+  BackendCredential,
+  CredentialStore,
+  LinkIssuer,
+  LinkStep,
+  OrreryLogger,
+  ScopeDefinition,
+} from './types.js';
 
 const SECRET = 'hunter2-super-secret';
 
@@ -23,6 +30,14 @@ class FakeModule extends OrreryModule<{ id: string }> {
 
   createBackendClient(): { id: string } {
     return { id: 'backend' };
+  }
+
+  override startLink(): Promise<LinkStep> {
+    return Promise.resolve({ redirect: 'https://backend.test/authorize' });
+  }
+
+  override completeLink(): Promise<BackendCredential> {
+    return Promise.resolve({ secret: 'linked' });
   }
 }
 
@@ -249,7 +264,7 @@ describe('buildModuleServer', () => {
     try {
       const res = await fetch(`http://127.0.0.1:${String(port)}/link`);
       expect(res.status).toBe(501);
-      expect(await res.json()).toEqual({ error: 'linking is not implemented yet' });
+      expect(await res.json()).toEqual({ error: 'linking is not configured' });
     } finally {
       await ms.server.close();
     }

@@ -1,4 +1,5 @@
 import { MODULE_NAME_RE } from './names.js';
+import { DEFAULT_LINK_FLOW_TTL_MS, DEFAULT_LINK_TTL_MS } from './valkey/link-store.js';
 import type { ModuleRuntimeConfig, ModuleValkeyConfig, OrreryRuntimeConfig } from './types.js';
 
 export class ConfigError extends Error {
@@ -64,6 +65,17 @@ export function validateShutdownTimings(
     );
   }
   return problems;
+}
+
+/** Integer in 1..MAX_TIMER_MS; blank or unset gives the fallback. */
+function parseTtlMs(env: Env, key: string, fallback: number, problems: string[]): number {
+  const raw = env[key]?.trim();
+  if (!raw) return fallback;
+  if (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > MAX_TIMER_MS) {
+    problems.push(`${key} must be an integer between 1 and ${String(MAX_TIMER_MS)} (got "${raw}")`);
+    return fallback;
+  }
+  return Number(raw);
 }
 
 function parseHttpUrl(value: string): URL | undefined {
@@ -280,6 +292,15 @@ export function parseRuntimeConfig(env: Env, available: readonly string[]): Orre
   const valkeyUrl = valkeyRaw ? parseValkeyUrl(valkeyRaw, problems) : undefined;
   const valkeyEnabled = valkeyRaw !== undefined && valkeyRaw !== '';
 
+  const linkClientId = env['ORRERY_LINK_CLIENT_ID']?.trim() || undefined;
+  const linkTtlMs = parseTtlMs(env, 'ORRERY_LINK_TTL_MS', DEFAULT_LINK_TTL_MS, problems);
+  const linkFlowTtlMs = parseTtlMs(
+    env,
+    'ORRERY_LINK_FLOW_TTL_MS',
+    DEFAULT_LINK_FLOW_TTL_MS,
+    problems,
+  );
+
   const modules: ModuleRuntimeConfig[] = [];
   const portOwners = new Map<number, string>();
   const audienceOwners = new Map<string, string>();
@@ -321,6 +342,9 @@ export function parseRuntimeConfig(env: Env, available: readonly string[]): Orre
     asterismIssuer,
     ...(valkeyUrl ? { valkeyUrl } : {}),
     modules,
+    ...(linkClientId !== undefined ? { linkClientId } : {}),
+    linkTtlMs,
+    linkFlowTtlMs,
     logLevel,
     shutdownDrainMs,
     shutdownTimeoutMs,

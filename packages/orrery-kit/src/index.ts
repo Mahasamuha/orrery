@@ -10,7 +10,7 @@ export type { LoadedModule, ModuleManifest } from './manifest.js';
 export { startOrrery } from './start.js';
 export type { RunningModule, RunningOrrery, StartOptions } from './start.js';
 export { buildModuleServer } from './server.js';
-export type { ModuleServer, ModuleServerDeps } from './server.js';
+export type { LinkDeps, ModuleServer, ModuleServerDeps } from './server.js';
 export {
   createAsterismAuth,
   createAsterismTokenVerifier,
@@ -24,6 +24,19 @@ export type { KvClient, KvConnectionOptions } from './valkey/kv.js';
 export { connectKv } from './valkey/node-redis-client.js';
 export { ValkeyWorkerRegistry, workerServerKey } from './valkey/worker-registry.js';
 export { SealedCredentialStore, credentialKey } from './valkey/credential-store.js';
+export {
+  DEFAULT_LINK_FLOW_TTL_MS,
+  DEFAULT_LINK_TTL_MS,
+  ValkeyLinkIssuer,
+  ValkeyLinkStore,
+} from './valkey/link-store.js';
+export { createAsterismClient } from './link/asterism-client.js';
+export type {
+  AsterismClient,
+  AsterismClientOptions,
+  AuthorizeParams,
+  ExchangeParams,
+} from './link/asterism-client.js';
 export { openModulePorts } from './valkey/module-ports.js';
 export type { ModulePorts, ModulePortsDeps } from './valkey/module-ports.js';
 export { SealError, seal, unseal } from './crypto/seal.js';

@@ -1,13 +1,22 @@
 import { request } from 'node:http';
 import { createServer } from 'node:net';
 import { createAsterismAuth } from '../auth/asterism.js';
+import type { AsterismClient } from '../link/asterism-client.js';
 import { loadManifest } from '../manifest.js';
 import type { ModuleManifest } from '../manifest.js';
 import { buildModuleServer } from '../server.js';
-import type { CredentialStore, LinkIssuer, ModuleRuntimeConfig, OrreryLogger } from '../types.js';
+import type {
+  CredentialStore,
+  LinkIssuer,
+  LinkStore,
+  ModuleRuntimeConfig,
+  OrreryLogger,
+} from '../types.js';
+import { ValkeyLinkIssuer } from '../valkey/link-store.js';
 import { createCapturingLogger } from './capturing-logger.js';
 import { FakeCredentialStore } from './fake-credential-store.js';
 import { FakeLinkIssuer } from './fake-link-issuer.js';
+import { FakeLinkStore } from './fake-link-store.js';
 import { createFakeVerifier } from './fake-verifier.js';
 import type { FakeVerifier, IssueOptions } from './fake-verifier.js';
 import { mcpHeaders, rpcBody, toOutcome } from './rpc.js';
@@ -16,6 +25,17 @@ import type { RpcResponse, ToolOutcome } from './rpc.js';
 export interface HttpTestServerOptions {
   credentials?: CredentialStore;
   linkIssuer?: LinkIssuer;
+  /**
+   * Serves the /link routes. The identity token is checked by the harness's fake verifier, so
+   * `asterism.exchangeCode` can return `server.issue({ sub })`. Without it, GET /link answers 501.
+   */
+  link?: {
+    /** Default: a new FakeLinkStore (also exposed as `HttpTestServer.linkStore`). */
+    store?: LinkStore;
+    asterism: AsterismClient;
+    /** Default `orrery-link-test`. */
+    clientId?: string;
+  };
   logger?: OrreryLogger;
   /** Asterism issuer the module trusts. Default `https://asterism.test`. */
   issuer?: string;
@@ -55,6 +75,12 @@ export interface HttpTestServer {
   readonly verifier: FakeVerifier;
   readonly credentials: CredentialStore;
   readonly linkIssuer: LinkIssuer;
+  /** The link store when `link` was given. */
+  readonly linkStore: LinkStore | undefined;
+  /** Port the server listens on; pass to `rawRequest` for Host/Origin/Cookie control. */
+  readonly port: number;
+  /** Public host (with port if any), for `rawRequest`. */
+  readonly publicHost: string;
   readonly logs: ReturnType<typeof createCapturingLogger>;
   /** Issues a token for this module's audience and issuer. */
   issue(opts: IssueOptions): string;
@@ -142,7 +168,6 @@ export async function createHttpTestServer<B>(
   const loaded = loadManifest(manifest);
   const logs = createCapturingLogger();
   const credentials = opts.credentials ?? new FakeCredentialStore();
-  const linkIssuer = opts.linkIssuer ?? new FakeLinkIssuer();
   const issuer = opts.issuer ?? 'https://asterism.test';
   const port = await freePort();
 
@@ -158,6 +183,13 @@ export async function createHttpTestServer<B>(
     host: '127.0.0.1',
   };
   const verifier = createFakeVerifier({ audience: config.audience, issuer });
+  const linkStore = opts.link === undefined ? undefined : (opts.link.store ?? new FakeLinkStore());
+  // With linking on, issue real /link URLs over the same store the routes read.
+  const linkIssuer =
+    opts.linkIssuer ??
+    (linkStore !== undefined
+      ? new ValkeyLinkIssuer({ store: linkStore, publicUrl })
+      : new FakeLinkIssuer());
 
   const moduleServer = buildModuleServer(loaded, {
     config,
@@ -165,6 +197,17 @@ export async function createHttpTestServer<B>(
     log: opts.logger ?? logs.logger,
     credentials,
     linkIssuer,
+    ...(opts.link !== undefined && linkStore !== undefined
+      ? {
+          link: {
+            store: linkStore,
+            verifier,
+            asterism: opts.link.asterism,
+            clientId: opts.link.clientId ?? 'orrery-link-test',
+            flowTtlMs: 600_000,
+          },
+        }
+      : {}),
     auth: createAsterismAuth({
       issuer,
       audience: config.audience,
@@ -191,6 +234,9 @@ export async function createHttpTestServer<B>(
     verifier,
     credentials,
     linkIssuer,
+    linkStore,
+    port,
+    publicHost,
     logs,
     issue: (issueOpts) => verifier.issue(issueOpts),
     request: (reqOpts = {}) => rawRequest(port, publicHost, reqOpts),
