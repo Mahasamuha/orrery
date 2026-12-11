@@ -37,6 +37,9 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Workspace packages resolve to their dist/ through package exports (tests in modules/*
+      # import @mahasamuha/orrery-kit), so build before running the suites.
+      - run: pnpm build
       - run: ./infra/dev/run-integration.sh
         env:
           ORRERY_IT_REQUIRED: '1'
