@@ -65,4 +65,4 @@ Installed as the `orrery-keygen` bin. Prints an X25519 seal private key (base64)
 
 - `createTestClient(manifest, opts)`: in-memory client against the real server, boundary and scope filtering. Auth is bypassed; identity comes from `asUser({ sub, scopes, ... })`.
 - `createHttpTestServer(manifest, opts)`: real listener on 127.0.0.1 with the real auth path and `createFakeVerifier` standing in for JWKS. Returns `{ url, issue(), callTool(name, args, { token, headers }), request(), close() }`. Use it to test token, scope, Host and Origin handling.
-- Fakes: `createFakeVerifier`, `FakeCredentialStore`, `FakeLinkStateSigner`, `fakeBackend`, `createCapturingLogger`.
+- Fakes: `createFakeVerifier`, `FakeCredentialStore`, `FakeLinkIssuer`, `fakeBackend`, `createCapturingLogger`.

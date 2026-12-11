@@ -8,7 +8,7 @@ import { OrreryTool } from '../tool.js';
 import type { ScopeDefinition, ToolContext } from '../types.js';
 import {
   FakeCredentialStore,
-  FakeLinkStateSigner,
+  FakeLinkIssuer,
   createCapturingLogger,
   createFakeVerifier,
   createTestClient,
@@ -113,14 +113,14 @@ describe('createTestClient', () => {
     await client.close();
   });
 
-  it('renders LinkRequired with the fake signer URL for an unlinked user', async () => {
+  it('renders LinkRequired with the fake issuer URL for an unlinked user', async () => {
     const client = createTestClient(manifest);
     const out = await client.callTool('list_notes');
     expect(out.kind).toBe('result');
     if (out.kind !== 'result') return;
     expect(out.isError).toBe(true);
     expect(out.text).toContain('https://link.test/link?state=fake-test-user');
-    expect(client.linkSigner).toBeInstanceOf(FakeLinkStateSigner);
+    expect(client.linkIssuer).toBeInstanceOf(FakeLinkIssuer);
     await client.close();
   });
 
@@ -277,9 +277,9 @@ describe('createFakeVerifier audience and issuer', () => {
   });
 });
 
-describe('FakeLinkStateSigner', () => {
+describe('FakeLinkIssuer', () => {
   it('encodes the sub and records issued URLs', async () => {
-    const s = new FakeLinkStateSigner('https://x.test/l');
+    const s = new FakeLinkIssuer('https://x.test/l');
     expect(await s.issueLinkUrl('a b')).toBe('https://x.test/l?state=fake-a%20b');
     expect(s.issued).toEqual(['https://x.test/l?state=fake-a%20b']);
   });

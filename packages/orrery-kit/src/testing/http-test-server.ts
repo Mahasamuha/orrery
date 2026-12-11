@@ -4,15 +4,10 @@ import { createAsterismAuth } from '../auth/asterism.js';
 import { loadManifest } from '../manifest.js';
 import type { ModuleManifest } from '../manifest.js';
 import { buildModuleServer } from '../server.js';
-import type {
-  CredentialStore,
-  LinkStateSigner,
-  ModuleRuntimeConfig,
-  OrreryLogger,
-} from '../types.js';
+import type { CredentialStore, LinkIssuer, ModuleRuntimeConfig, OrreryLogger } from '../types.js';
 import { createCapturingLogger } from './capturing-logger.js';
 import { FakeCredentialStore } from './fake-credential-store.js';
-import { FakeLinkStateSigner } from './fake-link-signer.js';
+import { FakeLinkIssuer } from './fake-link-issuer.js';
 import { createFakeVerifier } from './fake-verifier.js';
 import type { FakeVerifier, IssueOptions } from './fake-verifier.js';
 import { mcpHeaders, rpcBody, toOutcome } from './rpc.js';
@@ -20,7 +15,7 @@ import type { RpcResponse, ToolOutcome } from './rpc.js';
 
 export interface HttpTestServerOptions {
   credentials?: CredentialStore;
-  linkSigner?: LinkStateSigner;
+  linkIssuer?: LinkIssuer;
   logger?: OrreryLogger;
   /** Asterism issuer the module trusts. Default `https://asterism.test`. */
   issuer?: string;
@@ -59,7 +54,7 @@ export interface HttpTestServer {
   readonly url: string;
   readonly verifier: FakeVerifier;
   readonly credentials: CredentialStore;
-  readonly linkSigner: LinkStateSigner;
+  readonly linkIssuer: LinkIssuer;
   readonly logs: ReturnType<typeof createCapturingLogger>;
   /** Issues a token for this module's audience and issuer. */
   issue(opts: IssueOptions): string;
@@ -147,7 +142,7 @@ export async function createHttpTestServer<B>(
   const loaded = loadManifest(manifest);
   const logs = createCapturingLogger();
   const credentials = opts.credentials ?? new FakeCredentialStore();
-  const linkSigner = opts.linkSigner ?? new FakeLinkStateSigner();
+  const linkIssuer = opts.linkIssuer ?? new FakeLinkIssuer();
   const issuer = opts.issuer ?? 'https://asterism.test';
   const port = await freePort();
 
@@ -169,7 +164,7 @@ export async function createHttpTestServer<B>(
     asterismIssuer: issuer,
     log: opts.logger ?? logs.logger,
     credentials,
-    linkSigner,
+    linkIssuer,
     auth: createAsterismAuth({
       issuer,
       audience: config.audience,
@@ -195,7 +190,7 @@ export async function createHttpTestServer<B>(
     url: `http://127.0.0.1:${String(port)}`,
     verifier,
     credentials,
-    linkSigner,
+    linkIssuer,
     logs,
     issue: (issueOpts) => verifier.issue(issueOpts),
     request: (reqOpts = {}) => rawRequest(port, publicHost, reqOpts),

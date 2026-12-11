@@ -8,7 +8,7 @@ import type { ModuleServer } from './server.js';
 import { freePort, rawRequest } from './testing/http-test-server.js';
 import { mcpHeaders, rpcBody } from './testing/rpc.js';
 import { OrreryTool } from './tool.js';
-import type { CredentialStore, LinkStateSigner, OrreryLogger, ScopeDefinition } from './types.js';
+import type { CredentialStore, LinkIssuer, OrreryLogger, ScopeDefinition } from './types.js';
 
 const SECRET = 'hunter2-super-secret';
 
@@ -120,7 +120,7 @@ function build(authOverride?: TokenVerifier): ModuleServer<{ id: string }> {
     put: vi.fn(() => Promise.resolve()),
     delete: vi.fn(() => Promise.resolve()),
   };
-  const linkSigner: LinkStateSigner = {
+  const linkIssuer: LinkIssuer = {
     issueLinkUrl: vi.fn((sub: string) => Promise.resolve(`https://link.example/start?sub=${sub}`)),
   };
   const auth: TokenVerifier = authOverride ?? {
@@ -138,7 +138,7 @@ function build(authOverride?: TokenVerifier): ModuleServer<{ id: string }> {
     asterismIssuer: 'https://asterism.example.test',
     log: fakeLogger(),
     credentials,
-    linkSigner,
+    linkIssuer,
     auth,
   });
 }
@@ -224,7 +224,7 @@ describe('buildModuleServer', () => {
     expect(JSON.stringify(res)).not.toContain(SECRET);
   });
 
-  it('renders LinkRequired with the signer URL when no credential is stored', async () => {
+  it('renders LinkRequired with the issuer URL when no credential is stored', async () => {
     const res = await rpc(build(), 'tools/call', { name: 'linked', arguments: {} }, ['fake.read']);
     expect(res.result?.['isError']).toBe(true);
     expect(toolText(res)).toContain('https://link.example/start?sub=user-1');

@@ -15,7 +15,7 @@ import type { LoadedModule, ModuleManifest } from './manifest.js';
 import {
   LoggingWorkerRegistry,
   UnconfiguredCredentialStore,
-  UnconfiguredLinkStateSigner,
+  UnconfiguredLinkIssuer,
 } from './ports/stubs.js';
 import { buildModuleServer } from './server.js';
 import type { ModuleServer } from './server.js';
@@ -23,7 +23,7 @@ import { openModulePorts } from './valkey/module-ports.js';
 import type { ModulePorts } from './valkey/module-ports.js';
 import type {
   CredentialStore,
-  LinkStateSigner,
+  LinkIssuer,
   ModuleRuntimeConfig,
   OrreryLogger,
   WorkerRegistration,
@@ -38,8 +38,8 @@ export interface StartOptions {
   readonly logger?: OrreryLogger;
   /** Default: sealed Valkey store when ORRERY_VALKEY_URL is set, else UnconfiguredCredentialStore. */
   readonly credentialStoreFor?: (moduleName: string) => CredentialStore;
-  /** Default: UnconfiguredLinkStateSigner. */
-  readonly linkSignerFor?: (moduleName: string) => LinkStateSigner;
+  /** Default: UnconfiguredLinkIssuer. */
+  readonly linkIssuerFor?: (moduleName: string) => LinkIssuer;
   /** Default: Valkey registry when ORRERY_VALKEY_URL is set, else LoggingWorkerRegistry. */
   readonly workerRegistryFor?: (moduleName: string) => WorkerRegistry;
   /** Opens a module's Valkey-backed ports (tests inject a fake). Default: openModulePorts. */
@@ -355,7 +355,7 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
           asterismIssuer: config.asterismIssuer,
           log,
           credentials,
-          linkSigner: (opts.linkSignerFor ?? (() => new UnconfiguredLinkStateSigner()))(moduleName),
+          linkIssuer: (opts.linkIssuerFor ?? (() => new UnconfiguredLinkIssuer()))(moduleName),
           ...(authOverride !== undefined ? { auth: authOverride } : {}),
           shutdownSignal: shutdownController.signal,
         }),

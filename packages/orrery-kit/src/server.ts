@@ -11,19 +11,14 @@ import type { BoundaryDeps, BoundaryTool } from './boundary.js';
 import type { LoadedModule } from './manifest.js';
 import { createInvalidParamsMiddleware } from './middleware/invalid-params.js';
 import { createSafetyNetMiddleware } from './middleware/safety-net.js';
-import type {
-  CredentialStore,
-  LinkStateSigner,
-  ModuleRuntimeConfig,
-  OrreryLogger,
-} from './types.js';
+import type { CredentialStore, LinkIssuer, ModuleRuntimeConfig, OrreryLogger } from './types.js';
 
 export interface ModuleServerDeps {
   readonly config: ModuleRuntimeConfig;
   readonly asterismIssuer: string;
   readonly log: OrreryLogger;
   readonly credentials: CredentialStore;
-  readonly linkSigner: LinkStateSigner;
+  readonly linkIssuer: LinkIssuer;
   /** Override token verification (tests). Default: createAsterismAuth({...}) for this module's audience. */
   readonly auth?: TokenVerifier | RemoteAuthProvider<TokenVerifier>;
   readonly version?: string;
@@ -87,7 +82,7 @@ export function buildModuleServer<B>(
     moduleDisplayName: module.displayName,
     log,
     credentials: deps.credentials,
-    linkSigner: deps.linkSigner,
+    linkIssuer: deps.linkIssuer,
     createBackend: (credential, user) => module.createBackendClient(credential, user),
     moduleMapError,
     getContext: () => server.getContext(),

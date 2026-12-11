@@ -9,7 +9,7 @@ import type { HttpResponse, HttpTestServer } from './testing/index.js';
 import { freePort, rawRequest } from './testing/http-test-server.js';
 import {
   FakeCredentialStore,
-  FakeLinkStateSigner,
+  FakeLinkIssuer,
   createCapturingLogger,
   createHttpTestServer,
 } from './testing/index.js';
@@ -122,7 +122,7 @@ describe('real auth wiring (no auth override)', () => {
       asterismIssuer: 'https://asterism.example',
       log: createCapturingLogger().logger,
       credentials: new FakeCredentialStore(),
-      linkSigner: new FakeLinkStateSigner(),
+      linkIssuer: new FakeLinkIssuer(),
     });
     await ms.server.run({
       transport: 'http',
