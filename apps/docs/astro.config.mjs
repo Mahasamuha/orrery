@@ -1,5 +1,6 @@
 // @ts-check
 import starlight from '@astrojs/starlight';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
 import starlightLinksValidator from 'starlight-links-validator';
 import starlightTypeDoc, { typeDocSidebarGroup } from 'starlight-typedoc';
@@ -31,6 +32,10 @@ export default defineConfig({
             treatWarningsAsErrors: true,
             // With two entry points the default README entry pages aren't generated.
             entryFileName: 'index',
+            // Hide members inherited from outside the kit (Error's stack, cause, captureStackTrace...).
+            plugin: [
+              fileURLToPath(new URL('./typedoc/hide-external-inherited.mjs', import.meta.url)),
+            ],
           },
         }),
       ],
