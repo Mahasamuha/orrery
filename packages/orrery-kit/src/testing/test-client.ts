@@ -3,6 +3,7 @@ import { configureModule } from '../settings.js';
 import { loadManifest } from '../manifest.js';
 import type { ConfigurableModule } from '../settings.js';
 import type { ModuleManifest } from '../manifest.js';
+import type { OrreryModule } from '../module.js';
 import { buildModuleServer } from '../server.js';
 import type { ModuleServer } from '../server.js';
 import type { CredentialStore, LinkIssuer, ModuleRuntimeConfig, OrreryLogger } from '../types.js';
@@ -32,12 +33,18 @@ export interface TestClientOptions {
   settings?: Record<string, string>;
 }
 
-export interface TestClient {
+export interface TestClient<M extends OrreryModule = OrreryModule> {
+  /**
+   * The module instance the harness configured through the real settings path (validation,
+   * rules, `configure`). Use it to unit-test module methods such as `startLink` or
+   * `createBackendClient` against kit-configured settings.
+   */
+  readonly module: M;
   callTool(name: string, args?: Record<string, unknown>): Promise<ToolOutcome>;
   /** Only the tools visible to the current user (scope-filtered, as a real client sees them). */
   listTools(): Promise<{ name: string; description?: string; raw: unknown }[]>;
   /** Same server and stores, different identity. Closing either closes the shared server. */
-  asUser(user: TestUser): TestClient;
+  asUser(user: TestUser): TestClient<M>;
   readonly credentials: CredentialStore;
   readonly linkIssuer: LinkIssuer;
   /** Capturing logger; receives the module's logs unless `opts.logger` was supplied. */
@@ -53,10 +60,13 @@ export interface TestClient {
  * `authInfo`, so no token is verified. For real-HTTP auth tests combine `createFakeVerifier`
  * with `createAsterismAuth` (or use `createHttpTestServer`).
  */
-export function createTestClient<B>(
-  manifest: ModuleManifest<B>,
+export function createTestClient<
+  B,
+  C extends new () => OrreryModule<B> = new () => OrreryModule<B>,
+>(
+  manifest: ModuleManifest<B> & { readonly module: C },
   opts: TestClientOptions = {},
-): TestClient {
+): TestClient<InstanceType<C>> {
   const loaded = loadManifest(manifest);
   const logs = createCapturingLogger();
   applySettings(loaded.module, opts.settings, opts.logger ?? logs.logger);
@@ -110,8 +120,12 @@ export function createTestClient<B>(
     return (await response.json()) as RpcResponse;
   }
 
-  function forUser(user: TestUser): TestClient {
+  // loadManifest instantiated manifest.module, so the instance is a C.
+  const module = loaded.module as InstanceType<C>;
+
+  function forUser(user: TestUser): TestClient<InstanceType<C>> {
     return {
+      module,
       credentials,
       linkIssuer,
       logs,

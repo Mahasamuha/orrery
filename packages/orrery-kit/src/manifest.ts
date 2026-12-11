@@ -22,7 +22,9 @@ export interface LoadedModule<B = unknown> {
 }
 
 /** Identity plus freeze; the types tie each tool's backend type to the module's. */
-export function defineModule<B>(manifest: ModuleManifest<B>): ModuleManifest<B> {
+export function defineModule<B, C extends new () => OrreryModule<B>>(
+  manifest: ModuleManifest<B> & { readonly module: C },
+): ModuleManifest<B> & { readonly module: C } {
   return Object.freeze({ ...manifest, tools: Object.freeze([...manifest.tools]) });
 }
 

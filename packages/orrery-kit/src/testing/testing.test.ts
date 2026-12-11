@@ -325,8 +325,11 @@ describe('harness settings option', () => {
         return stub;
       }
 
+      backendUrl = '';
+
       override configure(settings: ModuleSettings): void {
-        seen.push(settings.require('BACKEND_URL'));
+        this.backendUrl = settings.require('BACKEND_URL');
+        seen.push(this.backendUrl);
       }
     }
     class Ping extends OrreryTool<z.ZodObject<Record<string, never>>, NotesBackend> {
@@ -341,6 +344,14 @@ describe('harness settings option', () => {
     }
     return defineModule({ module: Cfg, tools: [Ping] });
   }
+
+  it('exposes the configured module instance, typed as the module class', async () => {
+    const client = createTestClient(configurable([]), { settings: { BACKEND_URL: 'http://b' } });
+    // backendUrl exists only on the module class, so this also checks the type.
+    expect(client.module.backendUrl).toBe('http://b');
+    expect(client.asUser({ sub: 'other' }).module).toBe(client.module);
+    await client.close();
+  });
 
   it('createTestClient passes settings to configure', () => {
     const seen: string[] = [];

@@ -41,6 +41,7 @@ The client exposes:
 
 - `callTool(name, args)` returning a `ToolOutcome`: either `{ kind: 'result', isError, text, structuredContent, raw }` or `{ kind: 'protocol-error', code, message, raw }`. A tool failure rendered by the kit is a `result` with `isError: true`.
 - `listTools()`: only the tools visible to the current user, as a real client would see them after scope filtering.
+- `module`: the module instance, configured through the real settings path and typed as your module class. Use it to unit-test module methods (`startLink`, `completeLink`, `createBackendClient`) against kit-validated settings, e.g. `createTestClient(manifest, { settings }).module.createBackendClient(credential)`.
 - `asUser({ sub, scopes?, clientId?, claims? })`: the same server and stores under a different identity. Closing either client closes the shared server.
 - `credentials`, `linkIssuer`, `logs`: the stores in use and the capturing logger.
 - `close()`.

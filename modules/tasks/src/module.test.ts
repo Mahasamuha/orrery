@@ -4,11 +4,9 @@ import {
   defineModule,
   renderError,
 } from '@mahasamuha/orrery-kit';
-import type { ModuleSettings } from '@mahasamuha/orrery-kit';
 import { createCapturingLogger, createTestClient } from '@mahasamuha/orrery-kit/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { VikunjaIdentityMismatchError } from './link.js';
-import type { tasksSettings } from './module.js';
 import { TasksModule } from './module.js';
 import { tools } from './tools/index.js';
 import { VikunjaApiError, VikunjaClient } from './vikunja/client.js';
@@ -22,19 +20,9 @@ const manifest = defineModule({ module: TasksModule, tools });
 
 /** Instance configured through the kit's real settings path, for link/client methods. */
 function configured(env: Record<string, string> = {}): TasksModule {
-  const instances: TasksModule[] = [];
-  class Capturing extends TasksModule {
-    override configure(settings: ModuleSettings<typeof tasksSettings>): void {
-      super.configure(settings);
-      instances.push(this);
-    }
-  }
-  void createTestClient(defineModule({ module: Capturing, tools }), {
-    settings: { ...BASE, ...env },
-  }).close();
-  const [instance] = instances;
-  if (instance === undefined) throw new Error('module was not configured');
-  return instance;
+  const client = createTestClient(manifest, { settings: { ...BASE, ...env } });
+  void client.close();
+  return client.module;
 }
 
 /** Runs the kit's real configure path (configureModule via createTestClient); returns its problems. */

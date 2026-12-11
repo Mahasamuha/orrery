@@ -392,7 +392,9 @@ describe('types', () => {
       }
     }
     const m = defineModule({ module: SpecModule, tools: [ListTasks] });
-    expectTypeOf(m).toEqualTypeOf<ModuleManifest<TasksClient>>();
+    expectTypeOf(m).toEqualTypeOf<
+      ModuleManifest<TasksClient> & { readonly module: typeof SpecModule }
+    >();
     const loaded = loadManifest(m).module;
     expect(loaded.settings).toBe(spec);
     expect(loaded.settingsRules).toHaveLength(2);
@@ -400,7 +402,11 @@ describe('types', () => {
 
   it('accepts concrete tools whose B matches the module', () => {
     const m = defineModule({ module: TasksModule, tools: [ListTasks, CreateTask] });
-    expectTypeOf(m).toEqualTypeOf<ModuleManifest<TasksClient>>();
+    expectTypeOf(m).toEqualTypeOf<
+      ModuleManifest<TasksClient> & { readonly module: typeof TasksModule }
+    >();
+    // Still usable wherever a plain manifest is expected (startOrrery's `available`).
+    expectTypeOf(m).toExtend<ModuleManifest<TasksClient>>();
   });
 
   it('rejects a tool whose B differs from the module', () => {
