@@ -18,6 +18,8 @@ export {
 } from './auth/asterism.js';
 export type { AsterismAuthOptions } from './auth/asterism.js';
 export { ConfigError, parseRuntimeConfig } from './config.js';
+export { createModuleSettings } from './settings.js';
+export type { ModuleSettingsResult } from './settings.js';
 export { createLogger } from './logging.js';
 export type * from './types.js';
 export type { KvClient, KvConnectionOptions } from './valkey/kv.js';

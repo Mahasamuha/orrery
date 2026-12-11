@@ -13,6 +13,7 @@ import type {
   OrreryLogger,
 } from '../types.js';
 import { ValkeyLinkIssuer } from '../valkey/link-store.js';
+import { applySettings } from './test-client.js';
 import { createCapturingLogger } from './capturing-logger.js';
 import { FakeCredentialStore } from './fake-credential-store.js';
 import { FakeLinkIssuer } from './fake-link-issuer.js';
@@ -37,6 +38,8 @@ export interface HttpTestServerOptions {
     clientId?: string;
   };
   logger?: OrreryLogger;
+  /** Module settings handed to `configure`, keys without the `ORRERY_<NAME>_` prefix. */
+  settings?: Record<string, string>;
   /** Asterism issuer the module trusts. Default `https://asterism.test`. */
   issuer?: string;
   /** Overrides on the runtime config (publicUrl, audience, mcpPath, ...). Default publicUrl `https://orrery.test`.
@@ -166,6 +169,7 @@ export async function createHttpTestServer<B>(
   opts: HttpTestServerOptions = {},
 ): Promise<HttpTestServer> {
   const loaded = loadManifest(manifest);
+  applySettings(loaded.module, opts.settings);
   const logs = createCapturingLogger();
   const credentials = opts.credentials ?? new FakeCredentialStore();
   const issuer = opts.issuer ?? 'https://asterism.test';

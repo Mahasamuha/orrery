@@ -2,15 +2,23 @@ import { TokenValidationError } from '@mahasamuha/asterism-verify';
 import { ProtocolErrorCode } from '@modelcontextprotocol/server';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import { ConfigError } from '../config.js';
 import { defineModule } from '../manifest.js';
 import { OrreryModule } from '../module.js';
 import { OrreryTool } from '../tool.js';
-import type { BackendCredential, LinkStep, ScopeDefinition, ToolContext } from '../types.js';
+import type {
+  BackendCredential,
+  LinkStep,
+  ModuleSettings,
+  ScopeDefinition,
+  ToolContext,
+} from '../types.js';
 import {
   FakeCredentialStore,
   FakeLinkIssuer,
   createCapturingLogger,
   createFakeVerifier,
+  createHttpTestServer,
   createTestClient,
   fakeBackend,
 } from './index.js';
@@ -304,5 +312,56 @@ describe('createCapturingLogger', () => {
       { level: 'warn', msg: 'root', fields: {} },
     ]);
     expect(capture.dump()).toContain('"msg":"hello"');
+  });
+});
+
+describe('harness settings option', () => {
+  function configurable(seen: string[]) {
+    class Cfg extends OrreryModule<NotesBackend> {
+      readonly name = 'my-notes';
+      readonly displayName = 'Notes';
+      readonly scopes: readonly ScopeDefinition[] = [{ name: 'notes.read', description: 'r' }];
+      createBackendClient(): NotesBackend {
+        return stub;
+      }
+
+      override configure(settings: ModuleSettings): void {
+        seen.push(settings.require('BACKEND_URL'));
+      }
+    }
+    class Ping extends OrreryTool<z.ZodObject<Record<string, never>>, NotesBackend> {
+      readonly name = 'ping';
+      readonly description = 'ping';
+      readonly input = z.object({});
+      readonly requiredScopes = ['notes.read'];
+      override readonly needsCredential = false;
+      execute(): Promise<unknown> {
+        return Promise.resolve('pong');
+      }
+    }
+    return defineModule({ module: Cfg, tools: [Ping] });
+  }
+
+  it('createTestClient passes settings to configure', () => {
+    const seen: string[] = [];
+    void createTestClient(configurable(seen), { settings: { BACKEND_URL: 'http://b' } });
+    expect(seen).toEqual(['http://b']);
+  });
+
+  it('createTestClient throws ConfigError for a missing required setting', () => {
+    expect(() => createTestClient(configurable([]))).toThrow(ConfigError);
+    expect(() => createTestClient(configurable([]))).toThrow(
+      /ORRERY_MY_NOTES_BACKEND_URL is required/,
+    );
+  });
+
+  it('createHttpTestServer passes settings and rejects when one is missing', async () => {
+    const seen: string[] = [];
+    const server = await createHttpTestServer(configurable(seen), {
+      settings: { BACKEND_URL: 'http://b' },
+    });
+    await server.close();
+    expect(seen).toEqual(['http://b']);
+    await expect(createHttpTestServer(configurable([]))).rejects.toBeInstanceOf(ConfigError);
   });
 });

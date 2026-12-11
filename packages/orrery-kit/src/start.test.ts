@@ -18,6 +18,7 @@ import type { ModulePorts } from './valkey/module-ports.js';
 import type {
   BackendCredential,
   LinkStep,
+  ModuleSettings,
   OrreryLogger,
   ScopeDefinition,
   ToolContext,
@@ -33,6 +34,7 @@ function makeManifest(
     broken?: boolean;
     echoCredential?: boolean;
     waitForAbort?: (signal: AbortSignal) => void;
+    configure?: (settings: ModuleSettings) => void;
   } = {},
 ): ModuleManifest {
   class M extends OrreryModule {
@@ -41,6 +43,10 @@ function makeManifest(
     readonly scopes: readonly ScopeDefinition[] = [{ name: `${name}.read`, description: 'read' }];
     createBackendClient(credential: BackendCredential): unknown {
       return { secretLength: credential.secret.length };
+    }
+
+    override configure(settings: ModuleSettings): void {
+      opts.configure?.(settings);
     }
 
     override startLink(): Promise<LinkStep> {
@@ -287,6 +293,75 @@ describe('startOrrery selection and validation', () => {
       baseOptions([makeManifest('alpha'), makeManifest('beta', { broken: true })], env),
     );
     expect(orrery.modules.map((m) => m.name)).toEqual(['alpha']);
+  });
+});
+
+describe('startOrrery module settings', () => {
+  it('hands configure the trimmed value of ORRERY_<NAME>_<key>', async () => {
+    const { env } = await setup(['alpha']);
+    const seen: string[] = [];
+    const opts = baseOptions(
+      [makeManifest('alpha', { configure: (s) => seen.push(s.require('BACKEND_URL')) })],
+      { ...env, ORRERY_ALPHA_BACKEND_URL: ' http://backend.test ' },
+    );
+    await start(opts);
+    expect(seen).toEqual(['http://backend.test']);
+  });
+
+  it('rejects with a ConfigError naming the variable, before opening ports', async () => {
+    const { env } = await setup(['alpha']);
+    const openPorts = vi.fn();
+    const opts = baseOptions(
+      [makeManifest('alpha', { configure: (s) => s.require('BACKEND_URL') })],
+      {
+        ...env,
+        ORRERY_VALKEY_URL: 'redis://valkey:6379',
+        ORRERY_ALPHA_VALKEY_USER: 'alpha',
+        ORRERY_ALPHA_VALKEY_PASSWORD: 'pw',
+        ORRERY_ALPHA_SEAL_KEY_FILE: '/run/secrets/alpha',
+      },
+    );
+    const err: unknown = await startOrrery({ ...opts, openPorts }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ConfigError);
+    expect((err as ConfigError).problems).toEqual([
+      'ORRERY_ALPHA_BACKEND_URL is required by module alpha',
+    ]);
+    expect(openPorts).not.toHaveBeenCalled();
+  });
+
+  it('reports a throwing configure with the module name and the original as cause', async () => {
+    const { env } = await setup(['alpha']);
+    const original = new Error('boom');
+    const opts = baseOptions(
+      [
+        makeManifest('alpha', {
+          configure: () => {
+            throw original;
+          },
+        }),
+      ],
+      env,
+    );
+    const err: unknown = await startOrrery(opts).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ConfigError);
+    expect((err as ConfigError).problems).toEqual(['module alpha: configure failed: boom']);
+    expect((err as ConfigError).cause).toBe(original);
+  });
+
+  it('reports problems from every module at once', async () => {
+    const { env } = await setup(['alpha', 'beta']);
+    const opts = baseOptions(
+      [
+        makeManifest('alpha', { configure: (s) => s.require('URL') }),
+        makeManifest('beta', { configure: (s) => s.require('URL') }),
+      ],
+      env,
+    );
+    const err: unknown = await startOrrery(opts).catch((e: unknown) => e);
+    expect((err as ConfigError).problems).toEqual([
+      'ORRERY_ALPHA_URL is required by module alpha',
+      'ORRERY_BETA_URL is required by module beta',
+    ]);
   });
 });
 

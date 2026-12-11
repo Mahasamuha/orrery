@@ -39,6 +39,20 @@ Per module:
 | `ORRERY_<NAME>_VALKEY_PASSWORD`      | alternative to the file  | -                        | Inline password; local development only. Must not be blank.                                                                                                               |
 | `ORRERY_<NAME>_SEAL_KEY_FILE`        | with `ORRERY_VALKEY_URL` | -                        | Path to the module's X25519 private seal key (see `orrery-keygen`).                                                                                                       |
 
+### Module settings
+
+A module that needs its own configuration (e.g. a backend URL) overrides `configure(settings)`. `startOrrery` calls it once per selected module, before any port or Valkey connection is opened:
+
+```ts
+override configure(settings: ModuleSettings): void {
+  this.baseUrl = settings.require('VIKUNJA_URL'); // ORRERY_TASKS_VIKUNJA_URL for module `tasks`
+}
+```
+
+- `get(key)` returns the trimmed value or `undefined` (unset or empty); `require(key)` records a config problem when missing. All problems, across all modules, are reported in one `ConfigError`; so is anything `configure` throws.
+- Keys match `[A-Z][A-Z0-9_]*`. Kit-owned keys (`PORT`, `HOST`, `PUBLIC_URL`, `MCP_PATH`, `AUDIENCE`, `SEAL_KEY_FILE`, anything starting `VALKEY_`) are rejected with a thrown error.
+- In tests pass `settings: { VIKUNJA_URL: '...' }` (keys without the prefix) to `createTestClient` / `createHttpTestServer`; a missing required setting throws `ConfigError`.
+
 ## Shutdown and timeouts
 
 Shutdown runs in order: deregister every module from the router, wait the drain period, abort in-flight tool calls (`ctx.signal`), close the servers, close Valkey. The whole sequence is bounded by `ORRERY_SHUTDOWN_TIMEOUT_MS`; when it elapses, a signal-initiated stop (SIGINT/SIGTERM) exits the process. Constraint: `0 <= ORRERY_SHUTDOWN_DRAIN_MS < ORRERY_SHUTDOWN_TIMEOUT_MS <= 2147483647`. A call cancelled by shutdown is rendered as a retryable-maybe "service is restarting" error.

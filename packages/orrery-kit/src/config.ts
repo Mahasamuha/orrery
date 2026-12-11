@@ -5,9 +5,10 @@ import type { ModuleRuntimeConfig, ModuleValkeyConfig, OrreryRuntimeConfig } fro
 export class ConfigError extends Error {
   readonly problems: readonly string[];
 
-  constructor(problems: readonly string[]) {
+  constructor(problems: readonly string[], options?: ErrorOptions) {
     super(
       `Invalid orrery configuration (${String(problems.length)} problem(s)):\n${problems.join('\n')}`,
+      options,
     );
     this.name = 'ConfigError';
     this.problems = problems;
@@ -143,9 +144,21 @@ function parseModuleValkey(
 }
 
 /** `my-mod` -> `ORRERY_MY_MOD_` */
-function envPrefix(name: string): string {
+export function envPrefix(name: string): string {
   return `ORRERY_${name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_`;
 }
+
+/** Per-module keys the kit reads itself; module settings may not reuse them. */
+export const KIT_OWNED_MODULE_KEYS: readonly string[] = [
+  'PORT',
+  'HOST',
+  'PUBLIC_URL',
+  'MCP_PATH',
+  'AUDIENCE',
+  'SEAL_KEY_FILE',
+];
+/** Every per-module key starting with this is kit-owned (Valkey credentials). */
+export const KIT_OWNED_MODULE_KEY_PREFIX = 'VALKEY_';
 
 function parseModule(
   name: string,
