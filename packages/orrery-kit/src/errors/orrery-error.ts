@@ -23,6 +23,15 @@ export abstract class OrreryError extends Error {
   /** Suggested wait before retrying, in seconds, when the backend or caller supplied one. */
   readonly retryAfterSeconds?: number;
 
+  /**
+   * Sets the model-facing fields; only subclasses can call this. `options.cause` is kept for logs,
+   * never shown to the model.
+   *
+   * @param code - Machine-readable error code.
+   * @param message - What went wrong, shown to the model.
+   * @param action - What the model should do next.
+   * @param retryable - Whether retrying may help.
+   */
   protected constructor(
     code: string,
     message: string,

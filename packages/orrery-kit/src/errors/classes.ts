@@ -32,6 +32,11 @@ export class LinkRequiredError extends OrreryError {
   readonly linkUrl?: string;
   readonly #options: LinkErrorOptions;
 
+  /**
+   * Defaults: message "your account for this service isn't linked to this connection yet"; action
+   * asks the user to open `linkUrl` (or to reconnect the connector when none is given); retryable `'no'`.
+   * `cause` is kept for logs, never shown to the model.
+   */
   constructor(options: LinkErrorOptions = {}) {
     super(
       'LINK_REQUIRED',
@@ -60,6 +65,10 @@ export class CredentialRejectedError extends OrreryError {
   readonly linkUrl?: string;
   readonly #options: LinkErrorOptions;
 
+  /**
+   * Defaults: message says the service rejected the stored credential; action asks the user to re-link
+   * (via `linkUrl` when given); retryable `'no'`. `cause` is kept for logs, never shown to the model.
+   */
   constructor(options: LinkErrorOptions = {}) {
     super(
       'CREDENTIAL_REJECTED',
@@ -101,6 +110,11 @@ export class NotFoundError extends OrreryError {
   /** What was not found, e.g. "task 42"; used to build the default message. */
   readonly what?: string;
 
+  /**
+   * Defaults: message "<what> was not found" (or "the requested item was not found" without `what`);
+   * action says to check the identifier and retry; retryable `'no'`. `cause` is kept for logs, never
+   * shown to the model.
+   */
   constructor(options: NotFoundErrorOptions = {}) {
     super(
       'NOT_FOUND',
@@ -124,6 +138,10 @@ export class NotFoundError extends OrreryError {
  * unmapped, since those are often the module's own fault.
  */
 export class InvalidRequestError extends OrreryError {
+  /**
+   * Defaults: message "the request was not valid"; action says to correct the arguments and call again;
+   * retryable `'no'`. `cause` is kept for logs, never shown to the model.
+   */
   constructor(options: OrreryErrorBaseOptions = {}) {
     super(
       'INVALID_REQUEST',
@@ -140,6 +158,10 @@ export class InvalidRequestError extends OrreryError {
  * `'maybe'` after re-reading. The SDK maps backend HTTP 409 and 412 to it.
  */
 export class ConflictError extends OrreryError {
+  /**
+   * Defaults: message says the item was changed or is in a conflicting state; action says to re-read and
+   * retry; retryable `'maybe'`. `cause` is kept for logs, never shown to the model.
+   */
   constructor(options: OrreryErrorBaseOptions = {}) {
     super(
       'CONFLICT',
@@ -162,6 +184,11 @@ export interface RateLimitedErrorOptions extends OrreryErrorBaseOptions {
  * backend HTTP 429 to it, carrying over `Retry-After`.
  */
 export class RateLimitedError extends OrreryError {
+  /**
+   * Defaults: message "the service is rate limiting requests"; action "Wait a little, then retry.";
+   * retryable `'yes'`. `retryAfterSeconds` is passed through when given. `cause` is kept for logs,
+   * never shown to the model.
+   */
   constructor(options: RateLimitedErrorOptions = {}) {
     super(
       'RATE_LIMITED',
@@ -190,6 +217,10 @@ export interface BackendUnavailableErrorOptions extends OrreryErrorBaseOptions {
  * (connection refused/reset, DNS errors) to it.
  */
 export class BackendUnavailableError extends OrreryError {
+  /**
+   * Defaults: message "the service is temporarily unavailable"; action says to retry later; retryable
+   * `'yes'` unless `options.retryable` overrides it. `cause` is kept for logs, never shown to the model.
+   */
   constructor(options: BackendUnavailableErrorOptions = {}) {
     super(
       'BACKEND_UNAVAILABLE',
@@ -208,6 +239,10 @@ export class BackendUnavailableError extends OrreryError {
  * action: the cause only goes to logs.
  */
 export class InternalError extends OrreryError {
+  /**
+   * Defaults: message says something went wrong inside the module; action says to tell the user and
+   * quote the reference; retryable `'no'`. `cause` is kept for logs, never shown to the model.
+   */
   constructor(options: OrreryErrorBaseOptions = {}) {
     super(
       'INTERNAL',

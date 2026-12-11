@@ -43,6 +43,13 @@ export class ManifestError extends Error {
   /** One message per problem found. */
   readonly problems: readonly string[];
 
+  /**
+   * Built by the kit when a manifest fails validation; not normally constructed by module code.
+   *
+   * @param moduleLabel - Identifies the offending module in the message.
+   * @param problems - One message per problem found.
+   * @param options - `cause` is kept for logs.
+   */
   constructor(moduleLabel: string, problems: readonly string[], options?: { cause?: unknown }) {
     super(
       [

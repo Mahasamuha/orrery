@@ -34,6 +34,9 @@ function assertHttpUrl(url: string): void {
  * Entries have no TTL; they are removed only by `deregister`.
  */
 export class ValkeyWorkerRegistry implements WorkerRegistry {
+  /**
+   * Creates a registry that stores worker URLs through `kv` and logs through `log`.
+   */
   constructor(
     private readonly kv: KvClient,
     private readonly log: OrreryLogger,

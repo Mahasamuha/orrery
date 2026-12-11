@@ -92,6 +92,10 @@ export class ValkeyLinkStore implements LinkStore {
   private readonly flowTtlMs: number;
   private readonly randomId: () => string;
 
+  /**
+   * Creates a store for link state and flow records under `opts.module`'s key prefix.
+   * Throws if `linkTtlMs` or `flowTtlMs` is not a valid TTL; `randomId` defaults to a random token.
+   */
   constructor(opts: ValkeyLinkStoreOptions) {
     assertTtl('linkTtlMs', opts.linkTtlMs);
     assertTtl('flowTtlMs', opts.flowTtlMs);
@@ -165,6 +169,10 @@ export class ValkeyLinkIssuer implements LinkIssuer {
   private readonly store: LinkStore;
   private readonly origin: string;
 
+  /**
+   * Creates an issuer that builds link URLs on the origin of `opts.publicUrl` (any path is dropped).
+   * Throws if `publicUrl` is not a valid URL.
+   */
   constructor(opts: ValkeyLinkIssuerOptions) {
     this.store = opts.store;
     this.origin = new URL(opts.publicUrl).origin;

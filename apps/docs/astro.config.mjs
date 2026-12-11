@@ -40,8 +40,28 @@ export default defineConfig({
             ],
             // Every public item needs a doc comment; with treatWarningsAsErrors a gap fails the build.
             validation: { notDocumented: true },
-            // The constructor type inside ModuleManifest.module; the property's comment covers it.
-            intentionallyNotDocumented: ['@mahasamuha/orrery-kit.ModuleManifest.module.__type'],
+            // TypeDoc's default kinds plus class constructors. Parameters are left out: their types
+            // are documented, and @param is used where a meaning isn't clear from the type.
+            requiredToBeDocumented: [
+              'Enum',
+              'EnumMember',
+              'Variable',
+              'Function',
+              'Class',
+              'Interface',
+              'Property',
+              'Method',
+              'Accessor',
+              'TypeAlias',
+              'Constructor',
+            ],
+            // Anonymous constructor types (`new () => ...`) in signatures; no comment can reach them.
+            intentionallyNotDocumented: [
+              '@mahasamuha/orrery-kit.ModuleManifest.module.__type',
+              '@mahasamuha/orrery-kit.ModuleManifest.tools.__type',
+              '@mahasamuha/orrery-kit.defineModule.C.__type',
+              '@mahasamuha/orrery-kit/testing.createTestClient.C.__type',
+            ],
           },
         }),
       ],

@@ -17,6 +17,13 @@ export class BackendHttpError extends Error {
   /** Request URL, if recorded. */
   readonly url?: string;
 
+  /**
+   * Records a failed backend HTTP response. `cause` is kept for logs, never shown to the model.
+   *
+   * @param status - HTTP status code of the response.
+   * @param message - Description for logs; not shown to the model.
+   * @param options - Optional `retryAfterSeconds`, `url` and `cause`.
+   */
   constructor(status: number, message: string, options: BackendHttpErrorOptions = {}) {
     super(message, { cause: options.cause });
     this.name = 'BackendHttpError';

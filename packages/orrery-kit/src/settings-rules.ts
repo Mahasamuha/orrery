@@ -59,6 +59,13 @@ export class RequiredTogether<K extends string> extends SettingsRule<
 > {
   readonly keys: readonly K[];
 
+  /**
+   * Requires that the given settings are either all set or all unset.
+   *
+   * @param first - First setting key.
+   * @param second - Second setting key.
+   * @param rest - Any further setting keys.
+   */
   constructor(first: K, second: K, ...rest: readonly K[]) {
     super();
     this.keys = [first, second, ...rest];

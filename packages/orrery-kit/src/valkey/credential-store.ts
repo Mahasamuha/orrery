@@ -89,6 +89,10 @@ export class SealedCredentialStore implements CredentialStore {
   private readonly log: OrreryLogger;
   private readonly now: () => Date;
 
+  /**
+   * Creates a store that seals credentials with `opts.keys` and keeps them in Valkey under
+   * `opts.module`'s key prefix. `opts.now` defaults to the system clock.
+   */
   constructor(opts: SealedCredentialStoreOptions) {
     this.kv = opts.kv;
     this.module = opts.module;

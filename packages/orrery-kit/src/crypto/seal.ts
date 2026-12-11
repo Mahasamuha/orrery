@@ -12,6 +12,9 @@ export class SealError extends Error {
   /** Machine-readable failure category; the underlying error, if any, is in `cause`. */
   readonly reason: SealErrorReason;
 
+  /**
+   * Creates a seal failure with the message `seal error: <reason>`; `cause` is kept for logs.
+   */
   constructor(reason: SealErrorReason, options?: ErrorOptions) {
     super(`seal error: ${reason}`, options);
     this.name = 'SealError';

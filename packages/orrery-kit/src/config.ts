@@ -8,6 +8,12 @@ export class ConfigError extends Error {
   /** One message per problem found. */
   readonly problems: readonly string[];
 
+  /**
+   * Built by the kit when configuration is invalid; not normally constructed by module code.
+   * The message lists every problem, one per line.
+   *
+   * @param problems - One message per problem found.
+   */
   constructor(problems: readonly string[], options?: ErrorOptions) {
     super(
       `Invalid orrery configuration (${String(problems.length)} problem(s)):\n${problems.join('\n')}`,

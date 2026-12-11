@@ -4,6 +4,9 @@ import type { LinkIssuer } from '../types.js';
 export class FakeLinkIssuer implements LinkIssuer {
   private readonly urls: string[] = [];
 
+  /**
+   * Creates a fake issuer whose URLs start with `baseUrl` (default `https://link.test/link`).
+   */
   constructor(private readonly baseUrl = 'https://link.test/link') {}
 
   /** Every URL issued, in order. */
