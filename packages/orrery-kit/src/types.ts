@@ -218,9 +218,9 @@ export type SchemaOutput<S extends StandardSchemaV1> = StandardSchemaV1.InferOut
 // Runtime config (parsed from env by config.ts)
 // ---------------------------------------------------------------------------
 
-/** A module's own `ORRERY_<NAME>_<key>` environment settings (see `OrreryModule.configure`). */
+/** A module's own `ORRERY_<NAME>__<key>` environment settings (see `OrreryModule.configure`). */
 export interface ModuleSettings {
-  /** ORRERY_<NAME>_<key>, trimmed; undefined when unset or empty. */
+  /** ORRERY_<NAME>__<key>, trimmed; undefined when unset or empty. */
   get(key: string): string | undefined;
   /** Same, but records a config problem when missing (returns '' in that case so configure can continue). */
   require(key: string): string;
@@ -245,12 +245,12 @@ export interface ModuleRuntimeConfig {
 
 /** Per-module Valkey identity and sealing key. Secrets are referenced by file, never inlined. */
 export interface ModuleValkeyConfig {
-  /** ORRERY_<NAME>_VALKEY_USER (the module's ACL user). */
+  /** ORRERY_<NAME>__VALKEY_USER (the module's ACL user). */
   readonly username: string;
-  /** ORRERY_<NAME>_VALKEY_PASSWORD_FILE (Docker secret), or the password itself from
-   *  ORRERY_<NAME>_VALKEY_PASSWORD for local dev. Exactly one is set. */
+  /** ORRERY_<NAME>__VALKEY_PASSWORD_FILE (Docker secret), or the password itself from
+   *  ORRERY_<NAME>__VALKEY_PASSWORD for local dev. Exactly one is set. */
   readonly password: { readonly file: string } | { readonly value: string };
-  /** ORRERY_<NAME>_SEAL_KEY_FILE: base64 X25519 private key (Docker secret). */
+  /** ORRERY_<NAME>__SEAL_KEY_FILE: base64 X25519 private key (Docker secret). */
   readonly sealKeyFile: string;
 }
 

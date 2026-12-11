@@ -54,7 +54,9 @@ Only `available` is required. The rest exist mainly for tests or special deploym
 
 ## Environment
 
-Per-module variables use the prefix `ORRERY_<NAME>_`, where `<NAME>` is the module name uppercased with every non-alphanumeric character (for example `-`) replaced by `_`. Module `my-mod` reads `ORRERY_MY_MOD_PORT`. Module names match `[a-z][a-z0-9-]{0,62}`.
+Per-module variables use the prefix `ORRERY_<NAME>__`: the module name uppercased with `-` replaced by `_`, then a double underscore. Module `my-mod` reads `ORRERY_MY_MOD__PORT`.
+
+The `__` separates the module name from the key. Module names can't produce `__` (they allow no `--` and no trailing `-`), keys can't contain it, and no process-wide variable contains it. So two modules never share a variable, even when one name extends another (`a` and `a-b`), and a module named `link` reads `ORRERY_LINK__CLIENT_ID`, never the process-wide `ORRERY_LINK_CLIENT_ID`.
 
 Process-wide:
 
@@ -75,19 +77,19 @@ Process-wide:
 
 Per module:
 
-| Variable                             | Required                 | Default                  | Notes                                                                                                                                                                     |
-| ------------------------------------ | ------------------------ | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ORRERY_<NAME>_PORT`                 | yes                      | -                        | Integer 1-65535; must be unique across modules.                                                                                                                           |
-| `ORRERY_<NAME>_HOST`                 | no                       | `0.0.0.0`                | Bind address.                                                                                                                                                             |
-| `ORRERY_<NAME>_PUBLIC_URL`           | yes                      | -                        | Absolute http(s) origin clients use; no path, query or fragment. Its hostname is the only Host and Origin the server accepts. The hostname must be unique across modules. |
-| `ORRERY_<NAME>_MCP_PATH`             | no                       | `/mcp`                   | Must start with `/`.                                                                                                                                                      |
-| `ORRERY_<NAME>_AUDIENCE`             | no                       | `<PUBLIC_URL><MCP_PATH>` | Token audience; must be unique across modules.                                                                                                                            |
-| `ORRERY_<NAME>_VALKEY_USER`          | with `ORRERY_VALKEY_URL` | -                        | Valkey ACL user for this module.                                                                                                                                          |
-| `ORRERY_<NAME>_VALKEY_PASSWORD_FILE` | with `ORRERY_VALKEY_URL` | -                        | Path to the password file (Docker secret). Exclusive with `..._VALKEY_PASSWORD`.                                                                                          |
-| `ORRERY_<NAME>_VALKEY_PASSWORD`      | alternative to the file  | -                        | Inline password; local development only. Must not be blank.                                                                                                               |
-| `ORRERY_<NAME>_SEAL_KEY_FILE`        | with `ORRERY_VALKEY_URL` | -                        | Path to the module's X25519 private seal key (see [`orrery-keygen`](#orrery-keygen)).                                                                                     |
+| Variable                              | Required                 | Default                  | Notes                                                                                                                                                                     |
+| ------------------------------------- | ------------------------ | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ORRERY_<NAME>__PORT`                 | yes                      | -                        | Integer 1-65535; must be unique across modules.                                                                                                                           |
+| `ORRERY_<NAME>__HOST`                 | no                       | `0.0.0.0`                | Bind address.                                                                                                                                                             |
+| `ORRERY_<NAME>__PUBLIC_URL`           | yes                      | -                        | Absolute http(s) origin clients use; no path, query or fragment. Its hostname is the only Host and Origin the server accepts. The hostname must be unique across modules. |
+| `ORRERY_<NAME>__MCP_PATH`             | no                       | `/mcp`                   | Must start with `/`.                                                                                                                                                      |
+| `ORRERY_<NAME>__AUDIENCE`             | no                       | `<PUBLIC_URL><MCP_PATH>` | Token audience; must be unique across modules.                                                                                                                            |
+| `ORRERY_<NAME>__VALKEY_USER`          | with `ORRERY_VALKEY_URL` | -                        | Valkey ACL user for this module.                                                                                                                                          |
+| `ORRERY_<NAME>__VALKEY_PASSWORD_FILE` | with `ORRERY_VALKEY_URL` | -                        | Path to the password file (Docker secret). Exclusive with `..._VALKEY_PASSWORD`.                                                                                          |
+| `ORRERY_<NAME>__VALKEY_PASSWORD`      | alternative to the file  | -                        | Inline password; local development only. Must not be blank.                                                                                                               |
+| `ORRERY_<NAME>__SEAL_KEY_FILE`        | with `ORRERY_VALKEY_URL` | -                        | Path to the module's X25519 private seal key (see [`orrery-keygen`](#orrery-keygen)).                                                                                     |
 
-Modules add their own `ORRERY_<NAME>_<key>` variables through [`configure`](/orrery/guide/settings/); the tasks module's are listed on [its page](/orrery/modules/tasks/). Every problem in the kit's own variables is reported at once in one `ConfigError`.
+Modules add their own `ORRERY_<NAME>__<key>` variables through [`configure`](/orrery/guide/settings/); the tasks module's are listed on [its page](/orrery/modules/tasks/). Every problem in the kit's own variables is reported at once in one `ConfigError`.
 
 ## Routes
 
@@ -138,7 +140,7 @@ The kit installs an `orrery-keygen` bin. It prints an X25519 seal private key (b
 (umask 077; orrery-keygen > tasks.seal.key)
 ```
 
-Point `ORRERY_<NAME>_SEAL_KEY_FILE` at the file (a Docker secret in deployment). Credentials are sealed to the public key before they reach Valkey.
+Point `ORRERY_<NAME>__SEAL_KEY_FILE` at the file (a Docker secret in deployment). Credentials are sealed to the public key before they reach Valkey.
 
 ## Valkey and Traefik
 

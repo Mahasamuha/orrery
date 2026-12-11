@@ -159,7 +159,7 @@ async function setup(modules: readonly string[]): Promise<Setup> {
     ports[name] = port;
     const publicHost = LOOPBACK_HOSTS[index] ?? 'localhost';
     hostForPort.set(port, publicHost);
-    const prefix = `ORRERY_${name.toUpperCase()}_`;
+    const prefix = `ORRERY_${name.toUpperCase()}__`;
     env[`${prefix}PORT`] = String(port);
     env[`${prefix}HOST`] = '127.0.0.1';
     env[`${prefix}PUBLIC_URL`] = `http://${publicHost}:${String(port)}`;
@@ -297,12 +297,12 @@ describe('startOrrery selection and validation', () => {
 });
 
 describe('startOrrery module settings', () => {
-  it('hands configure the trimmed value of ORRERY_<NAME>_<key>', async () => {
+  it('hands configure the trimmed value of ORRERY_<NAME>__<key>', async () => {
     const { env } = await setup(['alpha']);
     const seen: string[] = [];
     const opts = baseOptions(
       [makeManifest('alpha', { configure: (s) => seen.push(s.require('BACKEND_URL')) })],
-      { ...env, ORRERY_ALPHA_BACKEND_URL: ' http://backend.test ' },
+      { ...env, ORRERY_ALPHA__BACKEND_URL: ' http://backend.test ' },
     );
     await start(opts);
     expect(seen).toEqual(['http://backend.test']);
@@ -316,15 +316,15 @@ describe('startOrrery module settings', () => {
       {
         ...env,
         ORRERY_VALKEY_URL: 'redis://valkey:6379',
-        ORRERY_ALPHA_VALKEY_USER: 'alpha',
-        ORRERY_ALPHA_VALKEY_PASSWORD: 'pw',
-        ORRERY_ALPHA_SEAL_KEY_FILE: '/run/secrets/alpha',
+        ORRERY_ALPHA__VALKEY_USER: 'alpha',
+        ORRERY_ALPHA__VALKEY_PASSWORD: 'pw',
+        ORRERY_ALPHA__SEAL_KEY_FILE: '/run/secrets/alpha',
       },
     );
     const err: unknown = await startOrrery({ ...opts, openPorts }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ConfigError);
     expect((err as ConfigError).problems).toEqual([
-      'ORRERY_ALPHA_BACKEND_URL is required by module alpha',
+      'ORRERY_ALPHA__BACKEND_URL is required by module alpha',
     ]);
     expect(openPorts).not.toHaveBeenCalled();
   });
@@ -359,8 +359,8 @@ describe('startOrrery module settings', () => {
     );
     const err: unknown = await startOrrery(opts).catch((e: unknown) => e);
     expect((err as ConfigError).problems).toEqual([
-      'ORRERY_ALPHA_URL is required by module alpha',
-      'ORRERY_BETA_URL is required by module beta',
+      'ORRERY_ALPHA__URL is required by module alpha',
+      'ORRERY_BETA__URL is required by module beta',
     ]);
   });
 });
@@ -477,7 +477,7 @@ describe('startOrrery Valkey ports', () => {
       ORRERY_LINK_CLIENT_ID: 'orrery-link',
     };
     for (const name of modules) {
-      const prefix = `ORRERY_${name.toUpperCase()}_`;
+      const prefix = `ORRERY_${name.toUpperCase()}__`;
       out[`${prefix}VALKEY_USER`] = name;
       out[`${prefix}VALKEY_PASSWORD`] = `${name}-pw`;
       out[`${prefix}SEAL_KEY_FILE`] = `/run/secrets/${name}`;
@@ -1144,7 +1144,7 @@ describe('startOrrery startup aborts', () => {
   function valkeyEnv2(env: Record<string, string>, names: readonly string[]) {
     const out: Record<string, string> = { ...env, ORRERY_VALKEY_URL: 'redis://valkey:6379' };
     for (const name of names) {
-      const prefix = `ORRERY_${name.toUpperCase()}_`;
+      const prefix = `ORRERY_${name.toUpperCase()}__`;
       out[`${prefix}VALKEY_USER`] = name;
       out[`${prefix}VALKEY_PASSWORD`] = 'pw';
       out[`${prefix}SEAL_KEY_FILE`] = `/run/secrets/${name}`;

@@ -28,16 +28,16 @@ function parseBaseUrl(raw: string, allowHttp: boolean): string {
   try {
     url = new URL(raw);
   } catch (cause) {
-    throw new Error('ORRERY_TASKS_VIKUNJA_URL is not a valid URL', { cause });
+    throw new Error('ORRERY_TASKS__VIKUNJA_URL is not a valid URL', { cause });
   }
   const httpAllowed = url.protocol === 'http:' && (allowHttp || LOOPBACK.has(url.hostname));
   if (url.protocol !== 'https:' && !httpAllowed) {
     throw new Error(
-      'ORRERY_TASKS_VIKUNJA_URL must use https: (http: only for loopback hosts, or with ORRERY_TASKS_VIKUNJA_ALLOW_HTTP=true)',
+      'ORRERY_TASKS__VIKUNJA_URL must use https: (http: only for loopback hosts, or with ORRERY_TASKS__VIKUNJA_ALLOW_HTTP=true)',
     );
   }
   if (url.search !== '' || url.hash !== '' || raw.includes('?') || raw.includes('#')) {
-    throw new Error('ORRERY_TASKS_VIKUNJA_URL must not contain a query string or fragment');
+    throw new Error('ORRERY_TASKS__VIKUNJA_URL must not contain a query string or fragment');
   }
   return (url.origin + url.pathname).replace(/\/+$/, '');
 }
@@ -45,7 +45,7 @@ function parseBaseUrl(raw: string, allowHttp: boolean): string {
 function parseAllowHttp(raw: string | undefined): boolean {
   if (raw === undefined) return false;
   if (raw !== 'true')
-    throw new Error('ORRERY_TASKS_VIKUNJA_ALLOW_HTTP must be exactly "true" when set');
+    throw new Error('ORRERY_TASKS__VIKUNJA_ALLOW_HTTP must be exactly "true" when set');
   return true;
 }
 
@@ -54,7 +54,7 @@ function parseTokenTtlDays(raw: string | undefined): number {
   const days = /^\d+$/.test(raw) ? Number(raw) : NaN;
   if (!Number.isInteger(days) || days < 1 || days > MAX_TOKEN_TTL_DAYS) {
     throw new Error(
-      `ORRERY_TASKS_TOKEN_TTL_DAYS must be an integer from 1 to ${String(MAX_TOKEN_TTL_DAYS)}`,
+      `ORRERY_TASKS__TOKEN_TTL_DAYS must be an integer from 1 to ${String(MAX_TOKEN_TTL_DAYS)}`,
     );
   }
   return days;
@@ -95,7 +95,7 @@ export class TasksModule extends OrreryModule<VikunjaClient> {
 
     if ((claim === undefined) !== (linkKey === undefined)) {
       problems.push(
-        'ORRERY_TASKS_IDENTITY_CLAIM and ORRERY_TASKS_IDENTITY_LINK_KEY must be set together',
+        'ORRERY_TASKS__IDENTITY_CLAIM and ORRERY_TASKS__IDENTITY_LINK_KEY must be set together',
       );
     }
     const tokenTtlDays = attempt(

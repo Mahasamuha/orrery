@@ -7,21 +7,21 @@ A module is one backend integration. It consists of a class extending [`OrreryMo
 
 ## OrreryModule members
 
-| Member                                               | Required         | Purpose                                                                                                        |
-| ---------------------------------------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------- |
-| `name`                                               | yes              | Key used in `ORRERY_MODULES` and as the prefix of the module's environment variables.                          |
-| `displayName`                                        | yes              | Prefix of every error shown to the model (`Tasks: ...`) and the resource name in OAuth metadata. Non-blank.    |
-| `scopes`                                             | yes              | Scopes this module defines, each with a description.                                                           |
-| `createBackendClient(credential, user)`              | yes              | Builds the backend client `B` from the user's decrypted credential. May be async.                              |
-| `instructions`                                       | no               | Server instructions sent to MCP clients; good place for cross-tool conventions (id formats, date formats).     |
-| `mapError(err)`                                      | no               | Module-level error mapping. See [Errors](/orrery/guide/errors/#mapping-order).                                 |
-| `configure(settings)`                                | no               | Reads the module's `ORRERY_<NAME>_*` settings once at startup. See [Module settings](/orrery/guide/settings/). |
-| `backendName`, `startLink`, `completeLink`, `revoke` | with credentials | Account-linking hooks. See [Linking accounts](/orrery/guide/linking/).                                         |
+| Member                                               | Required         | Purpose                                                                                                         |
+| ---------------------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------- |
+| `name`                                               | yes              | Key used in `ORRERY_MODULES` and as the prefix of the module's environment variables.                           |
+| `displayName`                                        | yes              | Prefix of every error shown to the model (`Tasks: ...`) and the resource name in OAuth metadata. Non-blank.     |
+| `scopes`                                             | yes              | Scopes this module defines, each with a description.                                                            |
+| `createBackendClient(credential, user)`              | yes              | Builds the backend client `B` from the user's decrypted credential. May be async.                               |
+| `instructions`                                       | no               | Server instructions sent to MCP clients; good place for cross-tool conventions (id formats, date formats).      |
+| `mapError(err)`                                      | no               | Module-level error mapping. See [Errors](/orrery/guide/errors/#mapping-order).                                  |
+| `configure(settings)`                                | no               | Reads the module's `ORRERY_<NAME>__*` settings once at startup. See [Module settings](/orrery/guide/settings/). |
+| `backendName`, `startLink`, `completeLink`, `revoke` | with credentials | Account-linking hooks. See [Linking accounts](/orrery/guide/linking/).                                          |
 
 ### Name rules
 
-- `name` must match `/^[a-z][a-z0-9-]{0,62}$/`: lowercase, starts with a letter, at most 63 characters. It becomes a Valkey key segment and a routing service name, which is why the rule is strict.
-- Environment variables derive from it: uppercase, with every non-alphanumeric character replaced by `_`. Module `my-mod` reads `ORRERY_MY_MOD_PORT`.
+- `name` must match `/^(?=.{1,63}$)[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/`: lowercase letters and digits, starting with a letter, words joined by single `-` (no `--`, no trailing `-`), at most 63 characters. It becomes a Valkey key segment and a routing service name, which is why the rule is strict.
+- Environment variables derive from it: `ORRERY_`, the name uppercased with `-` replaced by `_`, then `__`. Module `my-mod` reads `ORRERY_MY_MOD__PORT`. See [Running a worker](/orrery/guide/running/#environment).
 - Scope names must match `/^[a-z][a-z0-9_.:-]*$/`, be unique within the module, and carry a non-empty `description`. The convention is `<module>.<verb>`, such as `tasks.read`. Names are published as `scopes_supported` in the module's resource metadata.
 
 ### The backend client
@@ -67,7 +67,7 @@ class MyModule extends OrreryModule<Api> {
   #baseUrl = '';
 
   override configure(settings: ModuleSettings): void {
-    this.#baseUrl = settings.require('API_URL'); // ORRERY_MY_MOD_API_URL
+    this.#baseUrl = settings.require('API_URL'); // ORRERY_MY_MOD__API_URL
   }
 
   createBackendClient(credential: BackendCredential, _user: OrreryUser): Api {

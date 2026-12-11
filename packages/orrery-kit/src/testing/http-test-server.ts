@@ -38,7 +38,7 @@ export interface HttpTestServerOptions {
     clientId?: string;
   };
   logger?: OrreryLogger;
-  /** Module settings handed to `configure`, keys without the `ORRERY_<NAME>_` prefix. */
+  /** Module settings handed to `configure`, keys without the `ORRERY_<NAME>__` prefix. */
   settings?: Record<string, string>;
   /** Asterism issuer the module trusts. Default `https://asterism.test`. */
   issuer?: string;

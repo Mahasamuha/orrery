@@ -101,7 +101,7 @@ function parseValkeyUrl(raw: string, problems: string[]): string | undefined {
   }
   if (url.username !== '' || url.password !== '') {
     problems.push(
-      'ORRERY_VALKEY_URL must not contain credentials: set ORRERY_<MODULE>_VALKEY_USER and ORRERY_<MODULE>_VALKEY_PASSWORD(_FILE) instead',
+      'ORRERY_VALKEY_URL must not contain credentials: set ORRERY_<MODULE>__VALKEY_USER and ORRERY_<MODULE>__VALKEY_PASSWORD(_FILE) instead',
     );
     return undefined;
   }
@@ -144,9 +144,13 @@ function parseModuleValkey(
   return { username, password, sealKeyFile };
 }
 
-/** `my-mod` -> `ORRERY_MY_MOD_` */
+/**
+ * `my-mod` -> `ORRERY_MY_MOD__`. The `__` separates the module name from the key. Module names
+ * can't produce `__` and keys can't contain it, so the first `__` in a variable name always
+ * marks the split: no two modules share a variable, and none equals a process-wide one.
+ */
 export function envPrefix(name: string): string {
-  return `ORRERY_${name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_`;
+  return `ORRERY_${name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}__`;
 }
 
 /** Per-module keys the kit reads itself; module settings may not reuse them. */

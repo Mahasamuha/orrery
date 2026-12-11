@@ -22,7 +22,7 @@ function configured(env: Record<string, string> = {}): TasksModule {
   const all: Record<string, string> = { ...BASE, ...env };
   const module = new TasksModule();
   const { settings, problems } = createModuleSettings('tasks', (v) =>
-    v.startsWith('ORRERY_TASKS_') ? all[v.slice('ORRERY_TASKS_'.length)] : undefined,
+    v.startsWith('ORRERY_TASKS__') ? all[v.slice('ORRERY_TASKS__'.length)] : undefined,
   );
   module.configure(settings);
   expect(problems).toEqual([]);
@@ -90,39 +90,39 @@ describe('configure', () => {
 
   it('reports missing URL and provider together', async () => {
     expect(await configProblems({})).toEqual([
-      'ORRERY_TASKS_VIKUNJA_URL is required by module tasks',
-      'ORRERY_TASKS_VIKUNJA_OIDC_PROVIDER is required by module tasks',
+      'ORRERY_TASKS__VIKUNJA_URL is required by module tasks',
+      'ORRERY_TASKS__VIKUNJA_OIDC_PROVIDER is required by module tasks',
     ]);
   });
 
   it.each([
-    ['not a url', 'not a url', 'ORRERY_TASKS_VIKUNJA_URL is not a valid URL'],
+    ['not a url', 'not a url', 'ORRERY_TASKS__VIKUNJA_URL is not a valid URL'],
     [
       'non-http scheme',
       'ftp://vk.example.com',
-      'ORRERY_TASKS_VIKUNJA_URL must use https: (http: only for loopback hosts, or with ORRERY_TASKS_VIKUNJA_ALLOW_HTTP=true)',
+      'ORRERY_TASKS__VIKUNJA_URL must use https: (http: only for loopback hosts, or with ORRERY_TASKS__VIKUNJA_ALLOW_HTTP=true)',
     ],
     [
       'query string',
       'https://vk.example.com/?x=1',
-      'ORRERY_TASKS_VIKUNJA_URL must not contain a query string or fragment',
+      'ORRERY_TASKS__VIKUNJA_URL must not contain a query string or fragment',
     ],
     [
       'empty query marker',
       'https://vk.example.com?',
-      'ORRERY_TASKS_VIKUNJA_URL must not contain a query string or fragment',
+      'ORRERY_TASKS__VIKUNJA_URL must not contain a query string or fragment',
     ],
     [
       'fragment',
       'https://vk.example.com/#frag',
-      'ORRERY_TASKS_VIKUNJA_URL must not contain a query string or fragment',
+      'ORRERY_TASKS__VIKUNJA_URL must not contain a query string or fragment',
     ],
   ])('rejects an invalid URL (%s) without echoing it', async (_label, url, message) => {
     expect(await configProblems({ ...BASE, VIKUNJA_URL: url })).toEqual([PREFIX + message]);
   });
 
   const HTTPS_REQUIRED =
-    'ORRERY_TASKS_VIKUNJA_URL must use https: (http: only for loopback hosts, or with ORRERY_TASKS_VIKUNJA_ALLOW_HTTP=true)';
+    'ORRERY_TASKS__VIKUNJA_URL must use https: (http: only for loopback hosts, or with ORRERY_TASKS__VIKUNJA_ALLOW_HTTP=true)';
 
   it('requires https for non-loopback hosts', async () => {
     expect(await configProblems({ ...BASE, VIKUNJA_URL: 'http://vikunja:3456' })).toEqual([
@@ -149,7 +149,7 @@ describe('configure', () => {
 
   it.each(['1', 'TRUE', 'yes', 'false'])('rejects VIKUNJA_ALLOW_HTTP=%s', async (value) => {
     expect(await configProblems({ ...BASE, VIKUNJA_ALLOW_HTTP: value })).toEqual([
-      PREFIX + 'ORRERY_TASKS_VIKUNJA_ALLOW_HTTP must be exactly "true" when set',
+      PREFIX + 'ORRERY_TASKS__VIKUNJA_ALLOW_HTTP must be exactly "true" when set',
     ]);
   });
 
@@ -159,7 +159,7 @@ describe('configure', () => {
 
   it.each(['0', '366', '1.5', 'abc', '-1', '1e1'])('rejects TOKEN_TTL_DAYS=%s', async (ttl) => {
     expect(await configProblems({ ...BASE, TOKEN_TTL_DAYS: ttl })).toEqual([
-      PREFIX + 'ORRERY_TASKS_TOKEN_TTL_DAYS must be an integer from 1 to 365',
+      PREFIX + 'ORRERY_TASKS__TOKEN_TTL_DAYS must be an integer from 1 to 365',
     ]);
   });
 
@@ -167,7 +167,7 @@ describe('configure', () => {
     for (const env of [{ IDENTITY_CLAIM: 'uid' }, { IDENTITY_LINK_KEY: 'orrery' }]) {
       expect(await configProblems({ ...BASE, ...env })).toEqual([
         PREFIX +
-          'ORRERY_TASKS_IDENTITY_CLAIM and ORRERY_TASKS_IDENTITY_LINK_KEY must be set together',
+          'ORRERY_TASKS__IDENTITY_CLAIM and ORRERY_TASKS__IDENTITY_LINK_KEY must be set together',
       ]);
     }
   });
@@ -188,8 +188,8 @@ describe('configure', () => {
     expect(problems).toEqual([
       PREFIX +
         [
-          'ORRERY_TASKS_IDENTITY_CLAIM and ORRERY_TASKS_IDENTITY_LINK_KEY must be set together',
-          'ORRERY_TASKS_TOKEN_TTL_DAYS must be an integer from 1 to 365',
+          'ORRERY_TASKS__IDENTITY_CLAIM and ORRERY_TASKS__IDENTITY_LINK_KEY must be set together',
+          'ORRERY_TASKS__TOKEN_TTL_DAYS must be an integer from 1 to 365',
           HTTPS_REQUIRED,
         ].join('; '),
     ]);

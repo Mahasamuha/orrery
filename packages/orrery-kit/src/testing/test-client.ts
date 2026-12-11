@@ -33,7 +33,7 @@ export interface TestClientOptions {
   linkIssuer?: LinkIssuer;
   logger?: OrreryLogger;
   config?: Partial<ModuleRuntimeConfig>;
-  /** Module settings handed to `configure`, keys without the `ORRERY_<NAME>_` prefix. */
+  /** Module settings handed to `configure`, keys without the `ORRERY_<NAME>__` prefix. */
   settings?: Record<string, string>;
 }
 

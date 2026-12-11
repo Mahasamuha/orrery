@@ -1,6 +1,6 @@
 ---
 title: Module settings
-description: Reading module-specific configuration from ORRERY_<NAME>_* environment variables with configure(settings).
+description: Reading module-specific configuration from ORRERY_<NAME>__* environment variables with configure(settings).
 ---
 
 A module that needs its own configuration (a backend URL, a token lifetime) overrides `configure(settings)` on its `OrreryModule`. The kit calls it once per selected module during startup, before any port is bound or Valkey connection is opened. Read what you need, validate it, and keep it on the instance.
@@ -16,18 +16,18 @@ export class MyModule extends OrreryModule {
   #baseUrl = '';
 
   override configure(settings: ModuleSettings): void {
-    // Reads ORRERY_MY_MODULE_BACKEND_URL.
+    // Reads ORRERY_MY_MODULE__BACKEND_URL.
     this.#baseUrl = settings.require('BACKEND_URL');
   }
 }
 ```
 
-Keys are given without the prefix. The kit prepends `ORRERY_<NAME>_`, where `<NAME>` comes from the module's `name` property (not the class name), uppercased with every non-alphanumeric character replaced by `_`. Module names are lowercase letters, digits and `-`, so in practice `-` becomes `_`:
+Keys are given without the prefix. The kit prepends `ORRERY_<NAME>__`, where `<NAME>` comes from the module's `name` property (not the class name), uppercased with `-` replaced by `_`. The double underscore separates the module name from the key, so no two modules can read the same variable ([why](/orrery/guide/running/#environment)):
 
-| Module `name` | Prefix              | `require('BACKEND_URL')` reads |
-| ------------- | ------------------- | ------------------------------ |
-| `tasks`       | `ORRERY_TASKS_`     | `ORRERY_TASKS_BACKEND_URL`     |
-| `my-module`   | `ORRERY_MY_MODULE_` | `ORRERY_MY_MODULE_BACKEND_URL` |
+| Module `name` | Prefix               | `require('BACKEND_URL')` reads  |
+| ------------- | -------------------- | ------------------------------- |
+| `tasks`       | `ORRERY_TASKS__`     | `ORRERY_TASKS__BACKEND_URL`     |
+| `my-module`   | `ORRERY_MY_MODULE__` | `ORRERY_MY_MODULE__BACKEND_URL` |
 
 ## get and require
 
@@ -37,12 +37,12 @@ Keys are given without the prefix. The kit prepends `ORRERY_<NAME>_`, where `<NA
 | `require(key)` | The trimmed value, or `''` when missing (see below). | Records a config problem and returns `''` so `configure` can keep going. |
 
 - Values are trimmed. A value that is empty or only whitespace counts as unset.
-- `require` does not throw. It records `ORRERY_<NAME>_<key> is required by module <name>` and returns `''`, which lets one `configure` call surface several problems. Because of that, a `require`d value you go on to parse may be `''`; skip the parse in that case (the problem is already recorded).
+- `require` does not throw. It records `ORRERY_<NAME>__<key> is required by module <name>` and returns `''`, which lets one `configure` call surface several problems. Because of that, a `require`d value you go on to parse may be `''`; skip the parse in that case (the problem is already recorded).
 - Problem messages name the variable, never its value. Keep that property in your own messages: a setting can be a secret.
 
 ## Key rules
 
-- A key must match `[A-Z][A-Z0-9_]*`.
+- A key must match `[A-Z][A-Z0-9]*(_[A-Z0-9]+)*`: uppercase words joined by single `_`. No `__` (that's the name/key separator), and no leading or trailing `_`.
 - The kit reads some per-module variables itself. These keys are reserved: `PORT`, `HOST`, `PUBLIC_URL`, `MCP_PATH`, `AUDIENCE`, `SEAL_KEY_FILE`, and anything starting with `VALKEY_`.
 - `get` and `require` throw a plain `Error` for an invalid or reserved key. That is a programming error in the module, not a deployment problem. It is reported like any other throw from `configure` (below).
 
@@ -106,7 +106,7 @@ try {
   createTestClient(manifest, { settings: {} });
 } catch (err) {
   if (err instanceof ConfigError) console.log(err.problems);
-  // ['ORRERY_TASKS_VIKUNJA_URL is required by module tasks', ...]
+  // ['ORRERY_TASKS__VIKUNJA_URL is required by module tasks', ...]
 }
 ```
 

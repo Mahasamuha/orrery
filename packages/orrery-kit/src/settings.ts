@@ -1,7 +1,8 @@
 import { KIT_OWNED_MODULE_KEYS, KIT_OWNED_MODULE_KEY_PREFIX, envPrefix } from './config.js';
 import type { ModuleSettings } from './types.js';
 
-const KEY_RE = /^[A-Z][A-Z0-9_]*$/;
+/** Uppercase words joined by single `_`: no `__`, which is the name/key separator. */
+const KEY_RE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/;
 
 export interface ModuleSettingsResult {
   readonly settings: ModuleSettings;

@@ -77,7 +77,7 @@ export const clockModule = defineModule({ module: ClockModule, tools: [NowTool] 
 await startOrrery({ available: [clockModule] });
 ```
 
-Run it with `ORRERY_MODULES=clock` plus the per-module variables (`ORRERY_CLOCK_PORT`, `ORRERY_CLOCK_PUBLIC_URL`) and `ORRERY_ASTERISM_ISSUER`; the full list is in [Running a worker](/orrery/guide/running/). `startOrrery` validates every manifest and all configuration before opening a port, and reports all problems at once.
+Run it with `ORRERY_MODULES=clock` plus the per-module variables (`ORRERY_CLOCK__PORT`, `ORRERY_CLOCK__PUBLIC_URL`) and `ORRERY_ASTERISM_ISSUER`; the full list is in [Running a worker](/orrery/guide/running/). `startOrrery` validates every manifest and all configuration before opening a port, and reports all problems at once.
 
 ## Where next
 

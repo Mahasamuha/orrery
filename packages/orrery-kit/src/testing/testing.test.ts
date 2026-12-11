@@ -351,7 +351,7 @@ describe('harness settings option', () => {
   it('createTestClient throws ConfigError for a missing required setting', () => {
     expect(() => createTestClient(configurable([]))).toThrow(ConfigError);
     expect(() => createTestClient(configurable([]))).toThrow(
-      /ORRERY_MY_NOTES_BACKEND_URL is required/,
+      /ORRERY_MY_NOTES__BACKEND_URL is required/,
     );
   });
 

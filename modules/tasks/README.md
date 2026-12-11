@@ -9,16 +9,16 @@ behalf). Tools act with that token.
 
 ## Settings
 
-Environment variables read by the module (the kit owns the generic `ORRERY_TASKS_*` runtime keys).
+Environment variables read by the module (the kit owns the generic `ORRERY_TASKS__*` runtime keys).
 
-| Variable                             | Required | Default | Meaning                                                                                                                                              |
-| ------------------------------------ | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ORRERY_TASKS_VIKUNJA_URL`           | yes      |         | Vikunja base URL, optionally with a path prefix. Must be `https:`; `http:` only for loopback or with `VIKUNJA_ALLOW_HTTP`. No query or fragment.     |
-| `ORRERY_TASKS_VIKUNJA_OIDC_PROVIDER` | yes      |         | Key of the OIDC provider in Vikunja's `/api/v1/info` that Orrery drives for linking (the Asterism provider).                                         |
-| `ORRERY_TASKS_VIKUNJA_ALLOW_HTTP`    | no       | unset   | Exactly `true` permits a plain-http, non-loopback URL (e.g. `http://vikunja:3456` on an internal Docker network). Any other value is a config error. |
-| `ORRERY_TASKS_TOKEN_TTL_DAYS`        | no       | `90`    | Lifetime of the minted API token, integer 1-365. After expiry the user is asked to link again.                                                       |
-| `ORRERY_TASKS_IDENTITY_CLAIM`        | no       | unset   | Asterism identity-token claim holding the user's stable id. Set together with `IDENTITY_LINK_KEY`.                                                   |
-| `ORRERY_TASKS_IDENTITY_LINK_KEY`     | no       | unset   | Key under the Vikunja user's `extra_settings_links`. Set together with `IDENTITY_CLAIM`.                                                             |
+| Variable                              | Required | Default | Meaning                                                                                                                                              |
+| ------------------------------------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ORRERY_TASKS__VIKUNJA_URL`           | yes      |         | Vikunja base URL, optionally with a path prefix. Must be `https:`; `http:` only for loopback or with `VIKUNJA_ALLOW_HTTP`. No query or fragment.     |
+| `ORRERY_TASKS__VIKUNJA_OIDC_PROVIDER` | yes      |         | Key of the OIDC provider in Vikunja's `/api/v1/info` that Orrery drives for linking (the Asterism provider).                                         |
+| `ORRERY_TASKS__VIKUNJA_ALLOW_HTTP`    | no       | unset   | Exactly `true` permits a plain-http, non-loopback URL (e.g. `http://vikunja:3456` on an internal Docker network). Any other value is a config error. |
+| `ORRERY_TASKS__TOKEN_TTL_DAYS`        | no       | `90`    | Lifetime of the minted API token, integer 1-365. After expiry the user is asked to link again.                                                       |
+| `ORRERY_TASKS__IDENTITY_CLAIM`        | no       | unset   | Asterism identity-token claim holding the user's stable id. Set together with `IDENTITY_LINK_KEY`.                                                   |
+| `ORRERY_TASKS__IDENTITY_LINK_KEY`     | no       | unset   | Key under the Vikunja user's `extra_settings_links`. Set together with `IDENTITY_CLAIM`.                                                             |
 
 Invalid settings are all reported in one config error; values are never echoed.
 
