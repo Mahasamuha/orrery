@@ -32,6 +32,10 @@ export abstract class OrreryModule<
   /** Optional server instructions for clients. */
   readonly instructions?: string;
 
+  /**
+   * Builds the backend client for one call from the caller's decrypted credential. Called lazily,
+   * at most once per tool call, when the tool first awaits `ctx.backend()`.
+   */
   abstract createBackendClient(credential: BackendCredential, user: OrreryUser): B | Promise<B>;
 
   /** Module-level error mapping; return undefined for errors you don't recognise. */

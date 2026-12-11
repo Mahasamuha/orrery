@@ -14,7 +14,9 @@ export const KEY_RE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/;
 /** The env record settings are read from (`process.env` shape). */
 export type SettingsEnv = Readonly<Record<string, string | undefined>>;
 
+/** What `createModuleSettings` returns: the settings object plus what it recorded while `configure` ran. */
 export interface ModuleSettingsResult {
+  /** The object handed to `configure`. */
   readonly settings: ModuleSettings;
   /** Config problems recorded by `require(key, { collect: true })`; read after `configure` has run. */
   readonly problems: string[];

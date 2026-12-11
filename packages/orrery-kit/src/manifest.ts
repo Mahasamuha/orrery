@@ -11,24 +11,36 @@ import { KEY_RE, isReserved } from './settings.js';
  * `B` is the backend client type shared by the module and its tools.
  */
 export interface ModuleManifest<B = unknown> {
+  /** The module class (instantiated with no arguments). */
   readonly module: new () => OrreryModule<B>;
+  /** The tool classes (each instantiated with no arguments). */
   readonly tools: readonly (new () => OrreryTool<StandardSchemaV1, B>)[];
 }
 
 /** A validated manifest: one module instance and its tool instances. */
 export interface LoadedModule<B = unknown> {
+  /** The module instance. */
   readonly module: OrreryModule<B>;
+  /** The tool instances. */
   readonly tools: readonly OrreryTool<StandardSchemaV1, B>[];
 }
 
 /** Identity plus freeze; the types tie each tool's backend type to the module's. */
 export function defineModule<B, C extends new () => OrreryModule<B>>(
-  manifest: ModuleManifest<B> & { readonly module: C },
-): ModuleManifest<B> & { readonly module: C } {
+  manifest: ModuleManifest<B> & {
+    /** The module class. */
+    readonly module: C;
+  },
+): ModuleManifest<B> & {
+  /** The module class. */
+  readonly module: C;
+} {
   return Object.freeze({ ...manifest, tools: Object.freeze([...manifest.tools]) });
 }
 
+/** Thrown at startup when a module manifest is invalid; `problems` lists every violation. */
 export class ManifestError extends Error {
+  /** One message per problem found. */
   readonly problems: readonly string[];
 
   constructor(moduleLabel: string, problems: readonly string[], options?: { cause?: unknown }) {

@@ -41,17 +41,26 @@ export function createAsterismTokenVerifier(verifier: Verifier): TokenVerifier {
   };
 }
 
+/** Options for {@link createAsterismAuth}. */
 export interface AsterismAuthOptions {
+  /** Asterism issuer URL; tokens must come from it and it is advertised as the authorization server. */
   issuer: string;
+  /** Audience tokens must carry. */
   audience: string;
   /** Public base URL clients use (no MCP path). */
   publicUrl: string;
+  /** Scope names published as `scopes_supported` in the resource metadata. */
   scopesSupported: readonly string[];
+  /** Human-readable resource name published in the resource metadata. */
   resourceName?: string;
   /** Injected verifier (tests); defaults to a JWKS-backed one for issuer/audience. */
   verifier?: Verifier;
 }
 
+/**
+ * Builds the FastMCP auth provider for a module: verifies Asterism-issued bearer tokens and
+ * serves the RFC 9728 protected-resource metadata.
+ */
 export function createAsterismAuth(opts: AsterismAuthOptions): RemoteAuthProvider<TokenVerifier> {
   const verifier = createAsterismTokenVerifier(
     opts.verifier ?? createVerifier({ issuer: opts.issuer, audience: opts.audience }),

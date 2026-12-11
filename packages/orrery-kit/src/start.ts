@@ -42,7 +42,9 @@ import type {
 } from './types.js';
 import { configureModule } from './settings.js';
 
+/** Options for {@link startOrrery}. Everything except `available` is an override, mostly for tests. */
 export interface StartOptions {
+  /** Every module manifest this image can run; `ORRERY_MODULES` selects which start. */
   readonly available: readonly ModuleManifest[];
   /** Default: process.env. */
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -99,14 +101,21 @@ export interface StartOptions {
   readonly exit?: (code: number) => void;
 }
 
+/** A module that {@link startOrrery} has started and registered. */
 export interface RunningModule {
+  /** Module name. */
   readonly name: string;
+  /** Address the worker registered for routing (`http://<host>:<port>`), not the public URL. */
   readonly url: string;
+  /** What was written to the worker registry. */
   readonly registration: WorkerRegistration;
+  /** The listening FastMCP server. */
   readonly server: FastMCP;
 }
 
+/** Handle returned by {@link startOrrery}. */
 export interface RunningOrrery {
+  /** The started modules, in `ORRERY_MODULES` order. */
   readonly modules: readonly RunningModule[];
   /**
    * Idempotent graceful shutdown. If the stop deadline passes, this logs and resolves anyway
@@ -208,6 +217,10 @@ async function stopModules(
   }
 }
 
+/**
+ * Process entrypoint: reads the environment, validates config and manifests, then starts and
+ * registers every module selected by `ORRERY_MODULES`. Rejects (after rolling back) if any step fails.
+ */
 export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
   const env = opts.env ?? process.env;
 

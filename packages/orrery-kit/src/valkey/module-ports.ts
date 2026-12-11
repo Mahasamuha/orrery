@@ -19,15 +19,23 @@ import { DEFAULT_LINK_FLOW_TTL_MS, DEFAULT_LINK_TTL_MS } from '../limits.js';
 import { ValkeyLinkStore } from './link-store.js';
 import { ValkeyWorkerRegistry } from './worker-registry.js';
 
+/** The Valkey-backed ports one module needs, all sharing a single connection. */
 export interface ModulePorts {
+  /** Per-user backend credentials, sealed at rest. */
   readonly credentials: CredentialStore;
+  /** Publishes this worker's URL for Traefik routing. */
   readonly registry: WorkerRegistry;
+  /** Single-use link state and OAuth flow records. */
   readonly linkStore: LinkStore;
+  /** Closes the shared Valkey connection. */
   close(): Promise<void>;
 }
 
+/** Overrides for {@link openModulePorts}, used by tests; production passes none. */
 export interface ModulePortsDeps {
+  /** Replaces the Valkey connector. */
   readonly connect?: typeof connectKv;
+  /** Replaces the seal key loader. */
   readonly loadKeys?: typeof loadKeyPairFromFile;
   /** Reads password files. Default: fs/promises readFile as utf8. */
   readonly readFile?: (path: string) => Promise<string>;
@@ -52,6 +60,11 @@ async function resolvePassword(
   }
 }
 
+/**
+ * Connects to Valkey as the module's ACL user, loads its seal key, and verifies access with a
+ * `PING`. Throws (closing the connection) if the key or password file is unreadable, the connect
+ * fails, or the user lacks permissions. Logs only the seal key's fingerprint, never key material.
+ */
 export async function openModulePorts(
   valkeyUrl: string,
   module: ModuleRuntimeConfig & { valkey: ModuleValkeyConfig },

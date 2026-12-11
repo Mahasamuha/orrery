@@ -3,7 +3,9 @@ import { closestMatch } from './suggest.js';
 import { DEFAULT_LINK_FLOW_TTL_MS, DEFAULT_LINK_TTL_MS, MAX_TIMER_MS } from './limits.js';
 import type { ModuleRuntimeConfig, ModuleValkeyConfig, OrreryRuntimeConfig } from './types.js';
 
+/** Thrown when configuration is invalid; `problems` lists every violation, none containing secret values. */
 export class ConfigError extends Error {
+  /** One message per problem found. */
   readonly problems: readonly string[];
 
   constructor(problems: readonly string[], options?: ErrorOptions) {
@@ -265,6 +267,10 @@ function parseModule(
   return { name, port, host, publicUrl, audience, mcpPath, ...(valkey ? { valkey } : {}) };
 }
 
+/**
+ * Parses the process-wide `ORRERY_*` environment into {@link OrreryRuntimeConfig}, for the
+ * modules named in `available`. Throws a `ConfigError` listing every problem.
+ */
 export function parseRuntimeConfig(env: Env, available: readonly string[]): OrreryRuntimeConfig {
   const problems: string[] = [];
 

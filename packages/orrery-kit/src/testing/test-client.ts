@@ -15,24 +15,38 @@ import type { RpcResponse, ToolOutcome } from './rpc.js';
 
 export type { ToolOutcome } from './rpc.js';
 
+/** The identity a {@link TestClient} calls as. No token is involved; the harness supplies this directly. */
 export interface TestUser {
+  /** User subject, as `Principal.subject`. */
   sub: string;
+  /** Scopes the user holds. Default: every scope the module declares. */
   scopes?: readonly string[];
+  /** Default `'test-client'`. */
   clientId?: string;
+  /** Extra token claims. `sub` is always set from {@link TestUser.sub}. Default: none. */
   claims?: Record<string, unknown>;
 }
 
+/** Options for {@link createTestClient}. */
 export interface TestClientOptions {
   /** Default: `{ sub: 'test-user', scopes: <every scope the module declares> }`. */
   user?: TestUser;
+  /** Credential store the module sees. Default: a new `FakeCredentialStore`. */
   credentials?: CredentialStore;
+  /** Link issuer the module sees. Default: a new `FakeLinkIssuer`. */
   linkIssuer?: LinkIssuer;
+  /** Receives the module's logs instead of the harness's capturing logger (`TestClient.logs` then stays empty). */
   logger?: OrreryLogger;
+  /**
+   * Overrides on the runtime config. Defaults: `port` 0, `host` `'127.0.0.1'`, `publicUrl`
+   * `'http://localhost'`, `audience` `'http://localhost/mcp'`, `mcpPath` `'/mcp'`, `name` the module's name.
+   */
   config?: Partial<ModuleRuntimeConfig>;
   /** Module settings handed to `configure`, keys without the `ORRERY_<NAME>__` prefix. */
   settings?: Record<string, string>;
 }
 
+/** In-memory client returned by {@link createTestClient}; calls as one {@link TestUser} at a time. */
 export interface TestClient<M extends OrreryModule = OrreryModule> {
   /**
    * The module instance the harness configured through the real settings path (validation,
@@ -40,15 +54,28 @@ export interface TestClient<M extends OrreryModule = OrreryModule> {
    * `createBackendClient` against kit-configured settings.
    */
   readonly module: M;
+  /** Calls the tool as the current user; `args` default to `{}`. Does not throw on tool or protocol errors; inspect the {@link ToolOutcome}. */
   callTool(name: string, args?: Record<string, unknown>): Promise<ToolOutcome>;
   /** Only the tools visible to the current user (scope-filtered, as a real client sees them). */
-  listTools(): Promise<{ name: string; description?: string; raw: unknown }[]>;
+  listTools(): Promise<
+    {
+      /** Tool name. */
+      name: string;
+      /** Tool description; absent if the tool has none. */
+      description?: string;
+      /** The tool entry exactly as the server returned it. */
+      raw: unknown;
+    }[]
+  >;
   /** Same server and stores, different identity. Closing either closes the shared server. */
   asUser(user: TestUser): TestClient<M>;
+  /** The credential store in use: `opts.credentials`, or the default `FakeCredentialStore` (inspect `calls`, `seed()`). */
   readonly credentials: CredentialStore;
+  /** The link issuer in use: `opts.linkIssuer`, or the default `FakeLinkIssuer`. */
   readonly linkIssuer: LinkIssuer;
   /** Capturing logger; receives the module's logs unless `opts.logger` was supplied. */
   readonly logs: ReturnType<typeof createCapturingLogger>;
+  /** Closes the underlying module server. */
   close(): Promise<void>;
 }
 

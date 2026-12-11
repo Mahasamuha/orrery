@@ -11,6 +11,7 @@ export class FakeLinkIssuer implements LinkIssuer {
     return this.urls;
   }
 
+  /** Returns the deterministic URL for `sub` and records it in `issued`. */
   issueLinkUrl(sub: string): Promise<string> {
     const url = `${this.baseUrl}?state=fake-${encodeURIComponent(sub)}`;
     this.urls.push(url);

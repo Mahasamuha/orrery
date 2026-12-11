@@ -6,11 +6,13 @@ import sodium from 'libsodium-wrappers';
 import { ensureSodium } from './seal.js';
 import type { SealKeyPair } from './types.js';
 
+/** Options for {@link loadKeyPairFromFile}. */
 export interface LoadKeyOptions {
   /** Called with the file mode when the key file is group/world accessible. */
   readonly onInsecurePermissions?: (mode: number) => void;
 }
 
+/** Generates a fresh X25519 key pair for sealing. */
 export async function generateKeyPair(): Promise<SealKeyPair> {
   await ensureSodium();
   const { publicKey, privateKey } = sodium.crypto_box_keypair();
@@ -22,6 +24,11 @@ export function encodePrivateKey(keys: SealKeyPair): string {
   return sodium.to_base64(keys.privateKey, sodium.base64_variants.ORIGINAL);
 }
 
+/**
+ * Reads a base64 private key file (as written from `encodePrivateKey`) and derives the public key
+ * from it. Throws if the file is unreadable or not a valid 32-byte key; a group/world-accessible
+ * file still loads and is reported through `onInsecurePermissions`.
+ */
 export async function loadKeyPairFromFile(
   path: string,
   options: LoadKeyOptions = {},

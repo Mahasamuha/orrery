@@ -1,5 +1,8 @@
+/** One recorded call to a stubbed method. */
 export interface FakeBackendCall {
+  /** Name of the stubbed method. */
   method: string;
+  /** Arguments it was called with. */
   args: unknown[];
 }
 
@@ -13,7 +16,10 @@ export interface FakeBackendCall {
  */
 export function fakeBackend<T extends object>(
   impl: Partial<T>,
-): T & { readonly calls: readonly FakeBackendCall[] } {
+): T & {
+  /** Every call to a stubbed method, in order. */
+  readonly calls: readonly FakeBackendCall[];
+} {
   const calls: FakeBackendCall[] = [];
   const proxy: unknown = new Proxy(impl, {
     get(target, prop, receiver) {

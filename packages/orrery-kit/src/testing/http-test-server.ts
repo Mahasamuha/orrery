@@ -23,8 +23,11 @@ import type { FakeVerifier, IssueOptions } from './fake-verifier.js';
 import { mcpHeaders, rpcBody, toOutcome } from './rpc.js';
 import type { RpcResponse, ToolOutcome } from './rpc.js';
 
+/** Options for {@link createHttpTestServer}. */
 export interface HttpTestServerOptions {
+  /** Credential store the module sees. Default: a new `FakeCredentialStore`. */
   credentials?: CredentialStore;
+  /** Link issuer the module sees. Default: a `ValkeyLinkIssuer` over the link store when `link` is set, otherwise a `FakeLinkIssuer`. */
   linkIssuer?: LinkIssuer;
   /**
    * Serves the /link routes. The identity token is checked by the harness's fake verifier, so
@@ -33,10 +36,12 @@ export interface HttpTestServerOptions {
   link?: {
     /** Default: a new FakeLinkStore (also exposed as `HttpTestServer.linkStore`). */
     store?: LinkStore;
+    /** Client for Asterism's token endpoint, typically a stub whose `exchangeCode` returns `server.issue({ sub })`. */
     asterism: AsterismClient;
     /** Default `orrery-link-test`. */
     clientId?: string;
   };
+  /** Receives the module's logs instead of the harness's capturing logger (`HttpTestServer.logs` then stays empty). */
   logger?: OrreryLogger;
   /** Module settings handed to `configure`, keys without the `ORRERY_<NAME>__` prefix. */
   settings?: Record<string, string>;
@@ -47,19 +52,29 @@ export interface HttpTestServerOptions {
   config?: Partial<Omit<ModuleRuntimeConfig, 'port' | 'host'>>;
 }
 
+/** A raw HTTP request to the test server. */
 export interface HttpRequestOptions {
+  /** HTTP method. Default `'GET'`. */
   method?: string;
+  /** Request path including any query string. Default `'/'`. */
   path?: string;
+  /** Request headers. `host` defaults to the public hostname and can be overridden here. */
   headers?: Record<string, string>;
+  /** Request body, sent as-is. Default: none. */
   body?: string;
 }
 
+/** A raw HTTP response from the test server. */
 export interface HttpResponse {
+  /** HTTP status code. */
   status: number;
+  /** Response headers; names are lower-case. */
   headers: Record<string, string | string[] | undefined>;
+  /** Response body as UTF-8 text. */
   body: string;
 }
 
+/** Per-call options for {@link HttpTestServer.callTool}. */
 export interface HttpCallOptions {
   /** Bearer token, usually from `issue()`. Omit to send no Authorization header. */
   token?: string;
@@ -67,16 +82,21 @@ export interface HttpCallOptions {
   headers?: Record<string, string>;
 }
 
+/** The raw HTTP response to a tool call, plus the parsed outcome when there is one. */
 export interface HttpToolResponse extends HttpResponse {
   /** Parsed JSON-RPC outcome; undefined when the response was not a JSON-RPC body (401, 403, 503, ...). */
   outcome: ToolOutcome | undefined;
 }
 
+/** A running module server on a local port, with the fakes it was built with. */
 export interface HttpTestServer {
   /** `http://127.0.0.1:<port>`; the Host header defaults to the public hostname, not this. */
   readonly url: string;
+  /** The fake verifier the server authenticates with. Use it to `revoke()` tokens or `failWith()` a reason. */
   readonly verifier: FakeVerifier;
+  /** The credential store in use: `opts.credentials`, or the default `FakeCredentialStore`. */
   readonly credentials: CredentialStore;
+  /** The link issuer in use (see `HttpTestServerOptions.linkIssuer` for the default). */
   readonly linkIssuer: LinkIssuer;
   /** The link store when `link` was given. */
   readonly linkStore: LinkStore | undefined;
@@ -84,9 +104,11 @@ export interface HttpTestServer {
   readonly port: number;
   /** Public host (with port if any), for `rawRequest`. */
   readonly publicHost: string;
+  /** Capturing logger; receives the module's logs unless `opts.logger` was supplied. */
   readonly logs: ReturnType<typeof createCapturingLogger>;
   /** Issues a token for this module's audience and issuer. */
   issue(opts: IssueOptions): string;
+  /** POSTs a `tools/call` request over HTTP; `args` default to `{}`. Resolves with the HTTP response even for 4xx/5xx. */
   callTool(
     name: string,
     args?: Record<string, unknown>,
@@ -94,6 +116,7 @@ export interface HttpTestServer {
   ): Promise<HttpToolResponse>;
   /** Raw request; Host defaults to the public hostname. Use for header-level assertions. */
   request(opts?: HttpRequestOptions): Promise<HttpResponse>;
+  /** Stops the server and releases its port. */
   close(): Promise<void>;
 }
 
