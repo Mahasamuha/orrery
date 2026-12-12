@@ -41,8 +41,9 @@ exports the env below, runs `vitest run integration.test` from the repo root, an
 `ORRERY_IT_REQUIRED=1` turns a missing `ORRERY_IT_VALKEY_URL` or `ORRERY_IT_VIKUNJA_URL` into a failure instead of a
 skip. CI sets it.
 
-CI: the `integration` job in `.github/workflows/ci.yml` (after `check`) installs dependencies and runs
-`./infra/dev/run-integration.sh` with `ORRERY_IT_REQUIRED=1`.
+CI: `.github/workflows/integration.yml` installs dependencies, builds and runs
+`./infra/dev/run-integration.sh` with `ORRERY_IT_REQUIRED=1`, only when the kit, a module, the worker,
+`infra/dev` or a root build file changes.
 
 ## Vikunja
 

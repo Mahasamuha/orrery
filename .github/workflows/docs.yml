@@ -1,11 +1,39 @@
 name: Docs
 
-# Builds the SDK docs site (apps/docs: Starlight + TypeDoc API reference) on every PR and push to
-# main, and deploys it to GitHub Pages from main. Pages must be set to "GitHub Actions" as the source.
+# Builds the SDK docs site (apps/docs: Starlight + TypeDoc API reference) on PRs and pushes to
+# main that touch its sources (see paths), and deploys it to GitHub Pages from main. Pages must be set to "GitHub Actions" as the source.
 on:
   push:
     branches: [main]
+    paths:
+      - apps/docs/**
+      # The API reference is generated from the kit's source; module pages include their READMEs.
+      - packages/orrery-kit/src/**
+      - packages/orrery-kit/package.json
+      - packages/orrery-kit/tsconfig.json
+      - modules/*/README.md
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
+      - tsconfig.json
+      - .nvmrc
+      - .github/workflows/docs.yml
   pull_request:
+    paths:
+      - apps/docs/**
+      # The API reference is generated from the kit's source; module pages include their READMEs.
+      - packages/orrery-kit/src/**
+      - packages/orrery-kit/package.json
+      - packages/orrery-kit/tsconfig.json
+      - modules/*/README.md
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
+      - tsconfig.json
+      - .nvmrc
+      - .github/workflows/docs.yml
   workflow_dispatch:
 
 permissions:

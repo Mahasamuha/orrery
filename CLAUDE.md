@@ -59,6 +59,6 @@ pnpm test           # vitest, all workspace projects
 pnpm docs           # docs site dev server (apps/docs); pnpm docs:build fails on broken links
 ```
 
-Integration suites (Docker, real Valkey and Vikunja): `./infra/dev/run-integration.sh`; CI job `integration`.
+Integration suites (Docker, real Valkey and Vikunja): `./infra/dev/run-integration.sh`; CI workflow `integration.yml`. The `integration`, `docs` and `image` workflows run only when their sources change (`paths:` filters); `ci.yml`'s `check` runs on every change.
 
 New workspace packages: add a `tsconfig.json` extending `../../tsconfig.base.json`, add it to the root `tsconfig.json` references, and add a `vitest.config.ts` with `defineProject`.
