@@ -77,6 +77,7 @@ export default defineConfig({
             { label: 'Errors', slug: 'guide/errors' },
             { label: 'Testing', slug: 'guide/testing' },
             { label: 'Running a worker', slug: 'guide/running' },
+            { label: 'Deploying', slug: 'guide/deploying' },
           ],
         },
         {
