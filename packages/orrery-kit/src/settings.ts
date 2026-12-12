@@ -95,19 +95,34 @@ function describeError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** Problems and parsed values of the per-key schemas; keys in `failed` have no valid value. */
+/**
+ * Problems and parsed values of the per-key schemas; keys in `failed` have no valid value. A
+ * schema that throws is one problem without the error text (it may contain the value); the
+ * error goes to `causes`. A schema that returns a thenable is rejected, and its rejection is
+ * consumed so it cannot surface as an unhandled rejection.
+ */
 function validateSpec(
   module: ConfigurableModule & { readonly settings: SettingsSpec },
   env: SettingsEnv,
   problems: string[],
+  causes: unknown[],
 ): { values: Record<string, unknown>; failed: Set<string> } {
   const prefix = envPrefix(module.name);
   const values: Record<string, unknown> = {};
   const failed = new Set<string>();
   for (const [key, schema] of Object.entries(module.settings)) {
     const input = env[`${prefix}${key}`]?.trim() || undefined;
-    const result = schema['~standard'].validate(input);
+    let result: ReturnType<(typeof schema)['~standard']['validate']>;
+    try {
+      result = schema['~standard'].validate(input);
+    } catch (err) {
+      causes.push(err);
+      failed.add(key);
+      problems.push(`${prefix}${key}: the schema threw while validating`);
+      continue;
+    }
     if (isThenable(result)) {
+      void Promise.resolve(result).catch(() => undefined);
       failed.add(key);
       problems.push(`module ${module.name}: setting ${key} must validate synchronously`);
       continue;
@@ -190,12 +205,15 @@ function unknownKeyWarnings(
  * then `module.configure` (if any), and returns the config problems and warnings.
  *
  * - Each key's schema gets the trimmed variable, or `undefined` when unset or blank. A missing
- *   required key is one problem; otherwise one problem per schema issue.
+ *   required key is one problem; otherwise one problem per schema issue. A schema that throws
+ *   is one problem without the error text (cause in `causes`); one that returns a promise is
+ *   one "must validate synchronously" problem.
  * - Each rule runs once all of its keys are declared and valid. A throwing rule is one problem
  *   (cause in `causes`).
  * - `configure` runs only when there are no problems so far; it may add the problems recorded
- *   by `require(key, { collect: true })`, those of a thrown {@link ConfigError} as they are, or
- *   one problem for any other throw (cause in `causes`).
+ *   by `require(key, { collect: true })`, those of a thrown {@link ConfigError} as they are
+ *   (the error is in `causes`), or one problem for any other throw, including a
+ *   {@link ConfigError} with no problems (cause in `causes`).
  * - `warnings` are variables under the module's prefix that nothing reads (with a spec: not
  *   declared; without: not read through `get`/`require`), with a closest-key suggestion. They
  *   never fail startup. Without a spec they are computed only when `configure` completed, since
@@ -212,7 +230,7 @@ export function configureModule(
 
   if (module.settings !== undefined) {
     const spec = { ...module, settings: module.settings };
-    const { values, failed } = validateSpec(spec, env, problems);
+    const { values, failed } = validateSpec(spec, env, problems, causes);
     runRules(spec, values, failed, problems, causes);
     const warnings = unknownKeyWarnings(module, env, new Set(Object.keys(module.settings)));
     if (problems.length > 0) return { problems, causes, warnings };
@@ -242,10 +260,10 @@ function reportConfigureError(
   problems: string[],
   causes: unknown[],
 ): void {
-  if (err instanceof ConfigError) {
+  causes.push(err);
+  if (err instanceof ConfigError && err.problems.length > 0) {
     problems.push(...err.problems);
     return;
   }
-  causes.push(err);
   problems.push(`module ${module.name}: configure failed: ${describeError(err)}`);
 }

@@ -37,6 +37,7 @@ import type {
   LinkStore,
   ModuleRuntimeConfig,
   OrreryLogger,
+  OrreryRuntimeConfig,
   WorkerRegistration,
   WorkerRegistry,
 } from './types.js';
@@ -225,7 +226,18 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
   const env = opts.env ?? process.env;
 
   const names = readModuleNames(opts.available);
-  const config = parseRuntimeConfig(env, names);
+  // Computed before parsing: a typo'd variable is often what breaks the config, so the hint
+  // must reach the operator in the ConfigError too.
+  const envWarnings = unknownProcessEnvWarnings(env, names);
+  let config: OrreryRuntimeConfig;
+  try {
+    config = parseRuntimeConfig(env, names);
+  } catch (err) {
+    if (err instanceof ConfigError && envWarnings.length > 0) {
+      throw new ConfigError([...err.problems, ...envWarnings], { cause: err });
+    }
+    throw err;
+  }
   const log = opts.logger ?? createLogger({ level: config.logLevel, name: 'orrery' });
   const drainMs = opts.drainMs ?? config.shutdownDrainMs;
   const stopTimeoutMs = opts.stopTimeoutMs ?? config.shutdownTimeoutMs;
@@ -236,7 +248,7 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
     'stopTimeoutMs',
   );
   if (timingProblems.length > 0) throw new ConfigError(timingProblems);
-  for (const warning of unknownProcessEnvWarnings(env, names)) log.warn({}, warning);
+  for (const warning of envWarnings) log.warn({}, warning);
   const exit = opts.exit ?? ((code: number): void => process.exit(code));
 
   // fastmcp's run() reads process.env.MCP_TRANSPORT (not opts.env) and lets it override the

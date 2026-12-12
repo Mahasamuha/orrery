@@ -36,8 +36,15 @@ function isLogLevel(value: string): value is OrreryRuntimeConfig['logLevel'] {
   return (LOG_LEVELS as readonly string[]).includes(value);
 }
 
-/** Matches what asterism-verify accepts for plain http (jwks-cache.js assertSecureUrl). */
-function isLoopbackHostname(hostname: string): boolean {
+/**
+ * True for the hostnames asterism-verify accepts over plain http (jwks-cache.js assertSecureUrl):
+ * `localhost`, `127.0.0.1` and `[::1]`. Pass `URL.hostname`, which keeps the brackets on IPv6
+ * literals, so the IPv6 form to match is `[::1]`, not `::1`.
+ *
+ * @param hostname - A `URL.hostname` value.
+ * @returns Whether the host is a loopback address.
+ */
+export function isLoopbackHostname(hostname: string): boolean {
   return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
 }
 
@@ -203,7 +210,17 @@ export function unknownProcessEnvWarnings(env: Env, moduleNames: readonly string
     const split = envVar.indexOf('__');
     if (split === -1) {
       if (PROCESS_ENV_VARS.includes(envVar)) continue;
-      const hint = closestMatch(envVar, PROCESS_ENV_VARS);
+      // Pre-rename single-underscore form (ORRERY_TASKS_PORT): prefer the longest module match.
+      const legacy = moduleNames
+        .map(envPrefix)
+        .filter(
+          (prefix) => envVar.length > prefix.length - 1 && envVar.startsWith(prefix.slice(0, -1)),
+        )
+        .sort((a, b) => b.length - a.length)[0];
+      const hint =
+        legacy === undefined
+          ? closestMatch(envVar, PROCESS_ENV_VARS)
+          : `${legacy}${envVar.slice(legacy.length - 1)}`;
       warnings.push(
         `${envVar} is set but orrery does not read it${hint ? ` (did you mean ${hint}?)` : ''}`,
       );

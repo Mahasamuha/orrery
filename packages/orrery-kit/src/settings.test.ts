@@ -174,26 +174,25 @@ describe('configureModule', () => {
     expect(result.causes).toEqual([original]);
   });
 
-  it('reports a require throw unprefixed, with no causes', () => {
+  it('reports a require throw unprefixed, keeping the ConfigError as its cause', () => {
     const result = configureModule({ name: 'x', configure: (s) => void s.require('URL') }, {});
-    expect(result).toEqual({
-      problems: ['ORRERY_X__URL is required by module x'],
-      causes: [],
-      warnings: [],
-    });
+    expect(result.problems).toEqual(['ORRERY_X__URL is required by module x']);
+    expect(result.causes).toEqual([expect.any(ConfigError)]);
+    expect(result.warnings).toEqual([]);
   });
 
   it('reports the problems of a thrown ConfigError as they are', () => {
+    const thrown = new ConfigError(['a', 'b']);
     const result = configureModule(
       {
         name: 'x',
         configure: () => {
-          throw new ConfigError(['a', 'b']);
+          throw thrown;
         },
       },
       {},
     );
-    expect(result).toEqual({ problems: ['a', 'b'], causes: [], warnings: [] });
+    expect(result).toEqual({ problems: ['a', 'b'], causes: [thrown], warnings: [] });
   });
 
   it('keeps problems collected before a later throw', () => {
@@ -309,6 +308,77 @@ describe('configureModule with a settings spec', () => {
     const asyncSchema = z.string().refine(() => Promise.resolve(true));
     const result = configureModule(mod([], { A: asyncSchema }), { ORRERY_TASKS__A: 'x' });
     expect(result.problems).toEqual(['module tasks: setting A must validate synchronously']);
+  });
+
+  it('reports a synchronously throwing schema as one problem without the error text', () => {
+    const boom = new Error('boom hunter2');
+    const throwing = {
+      '~standard': {
+        version: 1,
+        vendor: 'test',
+        validate: () => {
+          throw boom;
+        },
+      },
+    } as unknown as SettingsSpec[string];
+    const seen: unknown[] = [];
+    const result = configureModule(mod(seen, { A: throwing }), { ORRERY_TASKS__A: 'hunter2' });
+    expect(result.problems).toEqual(['ORRERY_TASKS__A: the schema threw while validating']);
+    expect(result.problems.join()).not.toContain('hunter2');
+    expect(result.causes).toEqual([boom]);
+    expect(seen).toEqual([]);
+  });
+
+  it('reports a throwing zod transform as a sync-validation problem, consuming the rejection', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const throwingTransform = z.string().transform(() => {
+        throw new Error('boom hunter2');
+      });
+      const result = configureModule(mod([], { A: throwingTransform }), {
+        ORRERY_TASKS__A: 'hunter2',
+      });
+      expect(result.problems).toEqual(['module tasks: setting A must validate synchronously']);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('treats a ConfigError with no problems from configure as a failure', () => {
+    const empty = new ConfigError([]);
+    const result = configureModule(
+      {
+        name: 'tasks',
+        settings: spec,
+        configure: () => {
+          throw empty;
+        },
+      },
+      { ORRERY_TASKS__URL: 'http://v.test' },
+    );
+    expect(result.problems).toEqual([`module tasks: configure failed: ${empty.message}`]);
+    expect(result.causes).toEqual([empty]);
+  });
+
+  it('keeps a ConfigError thrown by configure in causes', () => {
+    const inner = new Error('inner');
+    const err = new ConfigError(['x'], { cause: inner });
+    const result = configureModule(
+      {
+        name: 'tasks',
+        settings: spec,
+        configure: () => {
+          throw err;
+        },
+      },
+      { ORRERY_TASKS__URL: 'http://v.test' },
+    );
+    expect(result.problems).toEqual(['x']);
+    expect(result.causes).toEqual([err]);
   });
 
   it('turns a configure throw into a problem after a valid spec', () => {

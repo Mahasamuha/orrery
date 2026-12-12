@@ -483,6 +483,24 @@ describe('unknownProcessEnvWarnings', () => {
     ).toEqual(['ORRERY_GAMMA__PORT is set but there is no module GAMMA in this image']);
   });
 
+  it('suggests the double-underscore form for pre-rename module variables', () => {
+    expect(
+      unknownProcessEnvWarnings(
+        { ORRERY_TASKS_VIKUNJA_URL: 'x', ORRERY_TASKS_PORT: '1', ORRERY_MODULES: 'tasks' },
+        ['tasks'],
+      ),
+    ).toEqual([
+      'ORRERY_TASKS_VIKUNJA_URL is set but orrery does not read it (did you mean ORRERY_TASKS__VIKUNJA_URL?)',
+      'ORRERY_TASKS_PORT is set but orrery does not read it (did you mean ORRERY_TASKS__PORT?)',
+    ]);
+  });
+
+  it('prefers the longest module prefix for pre-rename variables', () => {
+    expect(unknownProcessEnvWarnings({ ORRERY_A_B_PORT: '1' }, ['a', 'a-b'])).toEqual([
+      'ORRERY_A_B_PORT is set but orrery does not read it (did you mean ORRERY_A_B__PORT?)',
+    ]);
+  });
+
   it('does not warn about available modules, selected or not', () => {
     expect(
       unknownProcessEnvWarnings({ ORRERY_TASKS__PORT: '1', ORRERY_MY_MOD__X: '2' }, [

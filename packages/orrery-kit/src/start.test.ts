@@ -339,6 +339,23 @@ describe('startOrrery module settings', () => {
     expect(seen).toEqual(['http://backend.test']);
   });
 
+  it('appends did-you-mean warnings to the ConfigError when config is invalid', async () => {
+    const { env } = await setup(['alpha']);
+    const { ORRERY_ASTERISM_ISSUER: _issuer, ...rest } = env;
+    const opts = baseOptions([makeManifest('alpha')], {
+      ...rest,
+      ORRERY_ASTERISM_ISUER: 'https://asterism.example.test',
+    });
+    const err: unknown = await startOrrery(opts).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ConfigError);
+    const problems = (err as ConfigError).problems;
+    expect(problems.join('\n')).toContain('ORRERY_ASTERISM_ISSUER is required');
+    expect(problems).toContain(
+      'ORRERY_ASTERISM_ISUER is set but orrery does not read it (did you mean ORRERY_ASTERISM_ISSUER?)',
+    );
+    expect((err as ConfigError).cause).toBeInstanceOf(ConfigError);
+  });
+
   it('rejects with a ConfigError naming the variable, before opening ports', async () => {
     const { env } = await setup(['alpha']);
     const openPorts = vi.fn();
