@@ -69,7 +69,7 @@ export interface TestClient<M extends OrreryModule = OrreryModule> {
   >;
   /** Same server and stores, different identity. Closing either closes the shared server. */
   asUser(user: TestUser): TestClient<M>;
-  /** The credential store in use: `opts.credentials`, or the default `FakeCredentialStore` (inspect `calls`, `seed()`). */
+  /** The credential store in use: `opts.credentials`, or the default `FakeCredentialStore`. Typed as the `CredentialStore` interface; to inspect `calls` or `seed()`, pass your own `FakeCredentialStore` via `opts.credentials`. */
   readonly credentials: CredentialStore;
   /** The link issuer in use: `opts.linkIssuer`, or the default `FakeLinkIssuer`. */
   readonly linkIssuer: LinkIssuer;

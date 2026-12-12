@@ -94,15 +94,15 @@ export interface HttpTestServer {
   readonly url: string;
   /** The fake verifier the server authenticates with. Use it to `revoke()` tokens or `failWith()` a reason. */
   readonly verifier: FakeVerifier;
-  /** The credential store in use: `opts.credentials`, or the default `FakeCredentialStore`. */
+  /** The credential store in use: `opts.credentials`, or the default `FakeCredentialStore`. Typed as the `CredentialStore` interface; to inspect `calls` or `seed()`, pass your own `FakeCredentialStore` via `opts.credentials`. */
   readonly credentials: CredentialStore;
   /** The link issuer in use (see `HttpTestServerOptions.linkIssuer` for the default). */
   readonly linkIssuer: LinkIssuer;
   /** The link store when `link` was given. */
   readonly linkStore: LinkStore | undefined;
-  /** Port the server listens on; pass to `rawRequest` for Host/Origin/Cookie control. */
+  /** Port the server listens on on 127.0.0.1. For raw requests with Host/Origin/Cookie control use `request(...)`, which binds this and `publicHost`. */
   readonly port: number;
-  /** Public host (with port if any), for `rawRequest`. */
+  /** Public host (with port if any) sent as the default Host header; `request(...)` binds it for you. */
   readonly publicHost: string;
   /** Capturing logger; receives the module's logs unless `opts.logger` was supplied. */
   readonly logs: ReturnType<typeof createCapturingLogger>;
@@ -120,22 +120,60 @@ export interface HttpTestServer {
   close(): Promise<void>;
 }
 
-/** Internal test helper (not on the ./testing barrel): a free 127.0.0.1 port. */
-export async function freePort(): Promise<number> {
+const PORT_RANGE_START = 20_000;
+const PORT_RANGE_END = 32_767; // Linux ephemeral ports start at 32768
+const PORT_SLICE = 500;
+const handedOut = new Set<number>();
+let nextPort: number | undefined;
+
+function sliceStart(): number {
+  const slices = Math.floor((PORT_RANGE_END - PORT_RANGE_START + 1) / PORT_SLICE);
+  const pool = Number(process.env['VITEST_POOL_ID']);
+  const index = Number.isInteger(pool) && pool > 0 ? pool - 1 : Math.floor(Math.random() * slices);
+  return PORT_RANGE_START + (index % slices) * PORT_SLICE;
+}
+
+async function canBind(port: number): Promise<boolean> {
   const probe = createServer();
-  await new Promise<void>((resolve, reject) => {
-    probe.once('error', reject);
-    probe.listen(0, '127.0.0.1', resolve);
-  });
-  const address = probe.address();
-  await new Promise<void>((resolve) => {
-    probe.close(() => {
-      resolve();
+  const bound = await new Promise<boolean>((resolve) => {
+    probe.once('error', () => {
+      resolve(false);
+    });
+    probe.listen(port, '127.0.0.1', () => {
+      resolve(true);
     });
   });
-  if (address === null || typeof address === 'string')
-    throw new Error('could not find a free port');
-  return address.port;
+  if (bound)
+    await new Promise<void>((resolve) => {
+      probe.close(() => {
+        resolve();
+      });
+    });
+  return bound;
+}
+
+/**
+ * Internal test helper (not on the ./testing barrel): a free 127.0.0.1 port.
+ *
+ * Ports come from 20000-32767, below Linux's ephemeral range, so port-0 binds elsewhere cannot
+ * take one between this probe and the caller's bind. Each vitest worker (`VITEST_POOL_ID`, or a
+ * random slice when unset) walks its own 500-port slice sequentially, skipping ports already
+ * handed out in this process or that fail a probe bind. Still racy against unrelated processes
+ * listening in that range.
+ */
+export async function freePort(): Promise<number> {
+  const start = sliceStart();
+  nextPort ??= start;
+  for (let tried = 0; tried < PORT_RANGE_END - PORT_RANGE_START + 1; tried += 1) {
+    const port: number = nextPort;
+    nextPort = port >= PORT_RANGE_END ? PORT_RANGE_START : port + 1;
+    if (handedOut.has(port)) continue;
+    if (await canBind(port)) {
+      handedOut.add(port);
+      return port;
+    }
+  }
+  throw new Error('could not find a free port');
 }
 
 /** Internal test helper: raw node:http request so Host and Origin can be set. */
