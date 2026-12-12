@@ -20,7 +20,7 @@ export {
   userFromAccessToken,
 } from './auth/asterism.js';
 export type { AsterismAuthOptions } from './auth/asterism.js';
-export { ConfigError, parseRuntimeConfig } from './config.js';
+export { ConfigError, isLoopbackHostname, parseRuntimeConfig } from './config.js';
 export type { Env } from './config.js';
 export { createModuleSettings } from './settings.js';
 export type { SettingsEnv } from './settings.js';

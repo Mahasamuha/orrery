@@ -1,5 +1,6 @@
 import {
   InvalidRequestError,
+  isLoopbackHostname,
   OrreryModule,
   RequiredTogether,
   SettingsRule,
@@ -22,9 +23,6 @@ import { VikunjaApiError, VikunjaClient } from './vikunja/client.js';
 const DEFAULT_TOKEN_TTL_DAYS = 90;
 const MAX_TOKEN_TTL_DAYS = 365;
 const START_LINK_TIMEOUT_MS = 10_000;
-
-/** URL.hostname keeps the brackets on IPv6 literals. Mirrors LOOPBACK in the kit's asterism-client. */
-const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 const TTL_MESSAGE = `must be an integer from 1 to ${String(MAX_TOKEN_TTL_DAYS)}`;
 
@@ -87,7 +85,11 @@ class HttpOnlyForLoopbackRule extends SettingsRule<
     readonly VIKUNJA_ALLOW_HTTP: boolean;
   }): SettingsRuleProblem | undefined {
     const url = new URL(values.VIKUNJA_URL);
-    if (url.protocol === 'https:' || values.VIKUNJA_ALLOW_HTTP || LOOPBACK.has(url.hostname)) {
+    if (
+      url.protocol === 'https:' ||
+      values.VIKUNJA_ALLOW_HTTP ||
+      isLoopbackHostname(url.hostname)
+    ) {
       return undefined;
     }
     return {

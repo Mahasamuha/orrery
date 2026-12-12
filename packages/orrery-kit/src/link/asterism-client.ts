@@ -3,6 +3,7 @@
  * URL, and the authorization-code exchange (public client + PKCE). Token verification is not
  * here; callers use asterism-verify's Verifier on the returned access token.
  */
+import { isLoopbackHostname } from '../config.js';
 import { isPlainObject } from '../guards.js';
 
 /** Parameters for building the Asterism authorization URL. */
@@ -57,7 +58,6 @@ interface Endpoints {
 }
 
 const DEFAULT_TIMEOUT_MS = 10_000;
-const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 function assertSecureEndpoint(name: string, value: unknown): string {
   if (typeof value !== 'string') throw new Error(`Asterism metadata: ${name} is missing`);
@@ -67,7 +67,10 @@ function assertSecureEndpoint(name: string, value: unknown): string {
   } catch (err) {
     throw new Error(`Asterism metadata: ${name} is not a URL`, { cause: err });
   }
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && LOOPBACK.has(url.hostname))) {
+  if (
+    url.protocol !== 'https:' &&
+    !(url.protocol === 'http:' && isLoopbackHostname(url.hostname))
+  ) {
     throw new Error(`Asterism metadata: ${name} must be https (or loopback http)`);
   }
   return url.toString();
