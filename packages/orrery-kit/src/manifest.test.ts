@@ -5,11 +5,14 @@ import { defineModule, loadManifest, ManifestError } from './manifest.js';
 import type { ModuleManifest } from './manifest.js';
 import { OrreryModule } from './module.js';
 import { OrreryTool } from './tool.js';
+import { RequiredTogether, SettingsRule } from './settings-rules.js';
 import type {
   BackendCredential,
   LinkStep,
+  ModuleSettings,
   OrreryUser,
   ScopeDefinition,
+  SettingsValues,
   ToolContext,
 } from './types.js';
 
@@ -140,6 +143,54 @@ describe('loadManifest', () => {
       moduleWith({ scopes: [{ name: 'tasks.read', description: '' }] }),
       [ListTasks],
       /non-empty description/,
+    ],
+    [
+      'settings not an object',
+      moduleWith({ settings: 'x' }),
+      [ListTasks],
+      /settings, if set, must be an object of Standard Schemas/,
+    ],
+    [
+      'settings value not a schema',
+      moduleWith({ settings: { URL: {} } }),
+      [ListTasks],
+      /settings key "URL" must be a Standard Schema/,
+    ],
+    [
+      'bad settings key',
+      moduleWith({ settings: { url: z.string() } }),
+      [ListTasks],
+      /settings key "url" must match/,
+    ],
+    [
+      'reserved settings key',
+      moduleWith({ settings: { PORT: z.string(), VALKEY_USER: z.string() } }),
+      [ListTasks],
+      /settings key "PORT" is reserved by the kit/,
+    ],
+    [
+      'rules not an array',
+      moduleWith({ settings: {}, settingsRules: {} }),
+      [ListTasks],
+      /settingsRules, if set, must be an array/,
+    ],
+    [
+      'rule not a rule',
+      moduleWith({ settings: {}, settingsRules: [{}] }),
+      [ListTasks],
+      /settingsRules #0 must be a SettingsRule/,
+    ],
+    [
+      'rule with undeclared key',
+      moduleWith({ settings: { A: z.string() }, settingsRules: [new RequiredTogether('A', 'B')] }),
+      [ListTasks],
+      /settingsRules #0 names key "B" which settings does not declare/,
+    ],
+    [
+      'rule without settings',
+      moduleWith({ settingsRules: [new RequiredTogether('A', 'B')] }),
+      [ListTasks],
+      /names key "A" which settings does not declare/,
     ],
     ['no tools', TasksModule, [], /at least one tool/],
     ['bad tool name', TasksModule, [toolWith({ name: 'has space' })], /name "has space"/],
@@ -300,9 +351,62 @@ describe('defineModule', () => {
 });
 
 describe('types', () => {
+  it('accepts a module with a settings spec, a custom rule and RequiredTogether', () => {
+    const spec = {
+      URL: z.string(),
+      RETRIES: z.coerce.number().default(3),
+      CLAIM: z.string().optional(),
+      LINK_KEY: z.string().optional(),
+    };
+    class Retries extends SettingsRule<typeof spec, 'RETRIES' | 'URL'> {
+      readonly keys = ['RETRIES' as const, 'URL' as const];
+      check(values: Pick<SettingsValues<typeof spec>, 'RETRIES' | 'URL'>) {
+        expectTypeOf(values).toEqualTypeOf<{ readonly RETRIES: number; readonly URL: string }>();
+        return values.RETRIES > 10 ? { key: 'RETRIES', message: 'too many' } : undefined;
+      }
+    }
+    class SpecModule extends OrreryModule<TasksClient, typeof spec> {
+      readonly name: string = 'tasks';
+      readonly displayName: string = 'Tasks';
+      readonly scopes: readonly ScopeDefinition[] = [
+        { name: 'tasks.read', description: 'Read tasks' },
+      ];
+      override readonly settings = spec;
+      override readonly settingsRules = [new Retries(), new RequiredTogether('CLAIM', 'LINK_KEY')];
+      createBackendClient(): TasksClient {
+        return { list: () => [] };
+      }
+      override startLink(): Promise<LinkStep> {
+        return Promise.resolve({ redirect: 'https://backend.test/authorize' });
+      }
+      override completeLink(): Promise<BackendCredential> {
+        return Promise.resolve({ secret: 'linked' });
+      }
+      override configure(settings: ModuleSettings<typeof spec>): void {
+        expectTypeOf(settings.values).toEqualTypeOf<{
+          readonly URL: string;
+          readonly RETRIES: number;
+          readonly CLAIM: string | undefined;
+          readonly LINK_KEY: string | undefined;
+        }>();
+      }
+    }
+    const m = defineModule({ module: SpecModule, tools: [ListTasks] });
+    expectTypeOf(m).toEqualTypeOf<
+      ModuleManifest<TasksClient> & { readonly module: typeof SpecModule }
+    >();
+    const loaded = loadManifest(m).module;
+    expect(loaded.settings).toBe(spec);
+    expect(loaded.settingsRules).toHaveLength(2);
+  });
+
   it('accepts concrete tools whose B matches the module', () => {
     const m = defineModule({ module: TasksModule, tools: [ListTasks, CreateTask] });
-    expectTypeOf(m).toEqualTypeOf<ModuleManifest<TasksClient>>();
+    expectTypeOf(m).toEqualTypeOf<
+      ModuleManifest<TasksClient> & { readonly module: typeof TasksModule }
+    >();
+    // Still usable wherever a plain manifest is expected (startOrrery's `available`).
+    expectTypeOf(m).toExtend<ModuleManifest<TasksClient>>();
   });
 
   it('rejects a tool whose B differs from the module', () => {

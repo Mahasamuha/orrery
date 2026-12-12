@@ -3,6 +3,7 @@ import type { OrreryModule } from './module.js';
 import type { OrreryTool } from './tool.js';
 import { MAX_TIMER_MS } from './limits.js';
 import { MODULE_NAME_RE } from './names.js';
+import { KEY_RE, isReserved } from './settings.js';
 
 /**
  * What a module package exports (via {@link defineModule}): the module class and its tool
@@ -10,24 +11,45 @@ import { MODULE_NAME_RE } from './names.js';
  * `B` is the backend client type shared by the module and its tools.
  */
 export interface ModuleManifest<B = unknown> {
+  /** The module class (instantiated with no arguments). */
   readonly module: new () => OrreryModule<B>;
+  /** The tool classes (each instantiated with no arguments). */
   readonly tools: readonly (new () => OrreryTool<StandardSchemaV1, B>)[];
 }
 
 /** A validated manifest: one module instance and its tool instances. */
 export interface LoadedModule<B = unknown> {
+  /** The module instance. */
   readonly module: OrreryModule<B>;
+  /** The tool instances. */
   readonly tools: readonly OrreryTool<StandardSchemaV1, B>[];
 }
 
 /** Identity plus freeze; the types tie each tool's backend type to the module's. */
-export function defineModule<B>(manifest: ModuleManifest<B>): ModuleManifest<B> {
+export function defineModule<B, C extends new () => OrreryModule<B>>(
+  manifest: ModuleManifest<B> & {
+    /** The module class. */
+    readonly module: C;
+  },
+): ModuleManifest<B> & {
+  /** The module class. */
+  readonly module: C;
+} {
   return Object.freeze({ ...manifest, tools: Object.freeze([...manifest.tools]) });
 }
 
+/** Thrown at startup when a module manifest is invalid; `problems` lists every violation. */
 export class ManifestError extends Error {
+  /** One message per problem found. */
   readonly problems: readonly string[];
 
+  /**
+   * Built by the kit when a manifest fails validation; not normally constructed by module code.
+   *
+   * @param moduleLabel - Identifies the offending module in the message.
+   * @param problems - One message per problem found.
+   * @param options - `cause` is kept for logs.
+   */
   constructor(moduleLabel: string, problems: readonly string[], options?: { cause?: unknown }) {
     super(
       [
@@ -78,6 +100,63 @@ function instantiate<T>(
   }
 }
 
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** `settings` is a record of Standard Schemas under valid, non-kit-owned keys; rules name declared keys. */
+function validateSettingsDeclaration(mod: OrreryModule, label: string, problems: string[]): void {
+  const spec: unknown = mod.settings;
+  let declaredKeys: ReadonlySet<string> = new Set();
+  if (spec !== undefined) {
+    if (!isPlainObject(spec)) {
+      problems.push(`${label}: settings, if set, must be an object of Standard Schemas by key`);
+    } else {
+      declaredKeys = new Set(Object.keys(spec));
+      for (const [key, schema] of Object.entries(spec)) {
+        if (!KEY_RE.test(key)) {
+          problems.push(
+            `${label}: settings key ${JSON.stringify(key)} must match ${KEY_RE.source}`,
+          );
+        } else if (isReserved(key)) {
+          problems.push(`${label}: settings key "${key}" is reserved by the kit`);
+        }
+        if (!isStandardSchema(schema)) {
+          problems.push(
+            `${label}: settings key ${JSON.stringify(key)} must be a Standard Schema ('~standard'.validate)`,
+          );
+        }
+      }
+    }
+  }
+  const rules: unknown = mod.settingsRules;
+  if (rules === undefined) return;
+  if (!Array.isArray(rules)) {
+    problems.push(`${label}: settingsRules, if set, must be an array of SettingsRule instances`);
+    return;
+  }
+  for (const [i, rule] of (rules as readonly unknown[]).entries()) {
+    const r = rule as { keys?: unknown; check?: unknown } | null | undefined;
+    if (
+      !Array.isArray(r?.keys) ||
+      typeof r.check !== 'function' ||
+      !(r.keys as unknown[]).every((k) => typeof k === 'string')
+    ) {
+      problems.push(
+        `${label}: settingsRules #${String(i)} must be a SettingsRule (keys and check)`,
+      );
+      continue;
+    }
+    for (const key of r.keys as readonly string[]) {
+      if (!declaredKeys.has(key)) {
+        problems.push(
+          `${label}: settingsRules #${String(i)} names key "${key}" which settings does not declare`,
+        );
+      }
+    }
+  }
+}
+
 function validateModule(mod: OrreryModule, label: string, problems: string[]): Set<string> {
   const declared = new Set<string>();
   if (typeof mod.name !== 'string' || !MODULE_NAME_RE.test(mod.name)) {
@@ -97,6 +176,7 @@ function validateModule(mod: OrreryModule, label: string, problems: string[]): S
       problems.push(`${label}: ${hook}, if set, must be a function`);
     }
   }
+  validateSettingsDeclaration(mod, label, problems);
   if (!Array.isArray(mod.scopes)) {
     problems.push(`${label}: scopes must be an array`);
     return declared;

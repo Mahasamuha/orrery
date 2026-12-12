@@ -54,6 +54,10 @@ function wrap(logger: pino.Logger): OrreryLogger {
   };
 }
 
+/**
+ * Creates the kit's pino-backed logger. Secret-bearing fields (tokens, passwords, cookies, OAuth
+ * codes and state, ...) are redacted. `name` is added to every line; `destination` defaults to stdout.
+ */
 export function createLogger(opts: {
   level: OrreryRuntimeConfig['logLevel'];
   name?: string;

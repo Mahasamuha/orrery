@@ -7,41 +7,70 @@ const MAX_BACKOFF_MS = 5000;
 const BASE_BACKOFF_MS = 50;
 export const DEFAULT_COMMAND_TIMEOUT_MS = 2000;
 
-/** The subset of node-redis SET options this adapter passes. */
+/** The subset of node-redis SET options this adapter passes. Part of the {@link RedisLike} test seam. */
 export interface RedisLikeSetOptions {
+  /** Write only if the key does not exist. */
   condition?: 'NX';
-  expiration?: { type: 'PX'; value: number };
+  /** Expiry in milliseconds. */
+  expiration?: {
+    /** Milliseconds unit. */
+    type: 'PX';
+    /** Time to live in milliseconds. */
+    value: number;
+  };
 }
 
-/** The slice of the node-redis client this adapter uses. */
+/**
+ * The slice of the node-redis client this adapter uses: a seam so tests can inject a fake client
+ * through `ConnectKvDeps.createClient` without a real Valkey. Not intended for production use.
+ */
 export interface RedisLike {
+  /** Registers the `error` listener; without one node-redis would crash the process on a connection error. */
   on(event: 'error', listener: (err: Error) => void): unknown;
+  /** Connects and authenticates; rejects if the initial connect fails or the reconnect policy gives up. */
   connect(): Promise<unknown>;
+  /** `GET`; null when the key does not exist. */
   get(key: string): Promise<string | null>;
   /** Replies `'OK'`, or null when NX prevented the write. */
   set(key: string, value: string, options?: RedisLikeSetOptions): Promise<unknown>;
+  /** `GETDEL`; null when the key does not exist. */
   getDel(key: string): Promise<string | null>;
+  /** `DEL`; resolves the number of keys removed. */
   del(key: string): Promise<number>;
+  /** `PING`; the kit expects `'PONG'`. */
   ping(): Promise<string>;
+  /** Graceful close: waits for pending commands. */
   close(): Promise<void>;
+  /** Immediate teardown, used to discard a client whose initial connect failed. */
   destroy(): void;
 }
 
-/** The subset of node-redis options this adapter passes. */
+/** The subset of node-redis options this adapter passes. Part of the {@link RedisLike} test seam. */
 export interface RedisLikeOptions {
+  /** Server URL without credentials; `rediss://` enables TLS. */
   url: string;
+  /** ACL username. */
   username: string;
+  /** ACL password. */
   password: string;
+  /** Client name shown in `CLIENT LIST`. */
   name: string;
+  /** Always RESP3, so authentication and client naming happen in a single `HELLO`. */
   RESP: 3;
   /** Reject commands issued while disconnected instead of queueing them. */
   disableOfflineQueue: true;
-  socket: { reconnectStrategy: (retries: number, cause: Error) => number | Error };
+  /** Socket settings. */
+  socket: {
+    /** Returns the delay in ms before the next reconnect attempt, or an `Error` to stop reconnecting. */
+    reconnectStrategy: (retries: number, cause: Error) => number | Error;
+  };
 }
 
+/** Optional dependencies for {@link connectKv}. */
 export interface ConnectKvDeps {
   /** Injection seam for tests; defaults to node-redis `createClient`. */
   readonly createClient?: (options: RedisLikeOptions) => RedisLike;
+  /** Receives connection errors and the credential-rejected event; values logged carry no secrets. */
   readonly log?: OrreryLogger;
   /**
    * Called once when credentials are rejected AFTER a successful connect (password rotated, ACL

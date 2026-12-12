@@ -1,7 +1,10 @@
 import type { OrreryError } from './orrery-error.js';
 
+/** Per-call context used when rendering an error for the model. */
 export interface RenderContext {
+  /** Human-readable module name; prefixes the rendered message. */
   readonly moduleDisplayName: string;
+  /** Reference id appended as `(ref ...)` so the user can quote it and logs can be matched. */
   readonly correlationId: string;
 }
 

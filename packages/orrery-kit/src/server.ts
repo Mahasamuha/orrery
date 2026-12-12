@@ -24,40 +24,59 @@ import type {
 
 /** Everything the /link routes need beyond what the module server already has. */
 export interface LinkDeps {
+  /** Stores link states and flows. */
   readonly store: LinkStore;
   /** Verifies the Asterism identity token from the /link round-trip (same trust as tool auth). */
   readonly verifier: Verifier;
+  /** Client for Asterism's OAuth endpoints (the identity step of the flow). */
   readonly asterism: AsterismClient;
   /** OAuth client id Orrery uses at Asterism. */
   readonly clientId: string;
+  /** Milliseconds each flow record and its cookie stay valid. */
   readonly flowTtlMs: number;
 }
 
+/** Dependencies {@link buildModuleServer} needs besides the loaded module. */
 export interface ModuleServerDeps {
+  /** This module's runtime config. */
   readonly config: ModuleRuntimeConfig;
+  /** Asterism issuer URL, used to build the default token verifier. */
   readonly asterismIssuer: string;
+  /** Parent logger; the server uses a child tagged with the module name. */
   readonly log: OrreryLogger;
+  /** Where the caller's linked backend credential is read from. */
   readonly credentials: CredentialStore;
+  /** Creates the `/link` URL returned to users who haven't linked yet. */
   readonly linkIssuer: LinkIssuer;
   /** When set, the /link routes are served; otherwise GET /link answers 501. */
   readonly link?: LinkDeps;
   /** Override token verification (tests). Default: createAsterismAuth({...}) for this module's audience. */
   readonly auth?: TokenVerifier | RemoteAuthProvider<TokenVerifier>;
+  /** Server version reported to MCP clients. Default `0.0.0`. */
   readonly version?: string;
   /** Aborts when the process begins shutting down; forwarded to tool contexts as part of `ctx.signal`. */
   readonly shutdownSignal?: AbortSignal;
 }
 
+/** A built, not-yet-listening FastMCP server for one module. */
 export interface ModuleServer<B = unknown> {
+  /** Module name. */
   readonly name: string;
+  /** The FastMCP server, with tools and routes registered. */
   readonly server: FastMCP;
+  /** The module and tool instances it serves. */
   readonly loaded: LoadedModule<B>;
+  /** The runtime config it was built with. */
   readonly config: ModuleRuntimeConfig;
 }
 
 const DEFAULT_VERSION = '0.0.0';
 const LINK_PATH = '/link';
 
+/**
+ * Builds the FastMCP server for one loaded module: auth, tools wrapped in the error boundary,
+ * middleware and `/link` routes. Does not start listening.
+ */
 export function buildModuleServer<B>(
   loaded: LoadedModule<B>,
   deps: ModuleServerDeps,

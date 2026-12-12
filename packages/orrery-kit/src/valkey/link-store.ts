@@ -71,10 +71,15 @@ function parseFlow(raw: string): LinkFlow {
   throw new Error('stored link flow has an unknown phase');
 }
 
+/** Options for {@link ValkeyLinkStore}. */
 export interface ValkeyLinkStoreOptions {
+  /** Valkey client the link records are stored through. */
   readonly kv: KvClient;
+  /** Module name; prefixes every key (`<module>:link:<id>`, `<module>:linkflow:<id>`). */
   readonly module: string;
+  /** Lifetime of a link state, in milliseconds. Integer from 1 to the maximum timer delay. */
   readonly linkTtlMs: number;
+  /** Lifetime of an in-progress link flow, in milliseconds. Same bounds as `linkTtlMs`. */
   readonly flowTtlMs: number;
   /** Test seam. Must return 43-char base64url strings. */
   readonly randomId?: () => string;
@@ -87,6 +92,10 @@ export class ValkeyLinkStore implements LinkStore {
   private readonly flowTtlMs: number;
   private readonly randomId: () => string;
 
+  /**
+   * Creates a store for link state and flow records under `opts.module`'s key prefix.
+   * Throws if `linkTtlMs` or `flowTtlMs` is not a valid TTL; `randomId` defaults to a random token.
+   */
   constructor(opts: ValkeyLinkStoreOptions) {
     assertTtl('linkTtlMs', opts.linkTtlMs);
     assertTtl('flowTtlMs', opts.flowTtlMs);
@@ -147,7 +156,9 @@ export class ValkeyLinkStore implements LinkStore {
   }
 }
 
+/** Options for {@link ValkeyLinkIssuer}. */
 export interface ValkeyLinkIssuerOptions {
+  /** Store in which the link state behind each issued URL is created. */
   readonly store: LinkStore;
   /** Module public origin (config guarantees no path/query). */
   readonly publicUrl: string;
@@ -158,11 +169,16 @@ export class ValkeyLinkIssuer implements LinkIssuer {
   private readonly store: LinkStore;
   private readonly origin: string;
 
+  /**
+   * Creates an issuer that builds link URLs on the origin of `opts.publicUrl` (any path is dropped).
+   * Throws if `publicUrl` is not a valid URL.
+   */
   constructor(opts: ValkeyLinkIssuerOptions) {
     this.store = opts.store;
     this.origin = new URL(opts.publicUrl).origin;
   }
 
+  /** Creates a link state for `sub` and returns the single-use URL carrying its id. */
   async issueLinkUrl(sub: string): Promise<string> {
     const id = await this.store.createLinkState(sub);
     return `${this.origin}/link?s=${id}`;

@@ -4,12 +4,17 @@ import type { SealKeyPair } from './types.js';
 
 const VERSION_PREFIX = 'v1:';
 
+/** Why a seal/unseal failed: unrecognised version prefix, bad encoding or key/box length, or failed decryption. */
 export type SealErrorReason = 'unknown_version' | 'malformed' | 'decrypt_failed';
 
 /** Thrown for any seal/unseal failure. Messages never contain key material or ciphertext. */
 export class SealError extends Error {
+  /** Machine-readable failure category; the underlying error, if any, is in `cause`. */
   readonly reason: SealErrorReason;
 
+  /**
+   * Creates a seal failure with the message `seal error: <reason>`; `cause` is kept for logs.
+   */
   constructor(reason: SealErrorReason, options?: ErrorOptions) {
     super(`seal error: ${reason}`, options);
     this.name = 'SealError';

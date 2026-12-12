@@ -29,12 +29,20 @@ function assertHttpUrl(url: string): void {
   }
 }
 
+/**
+ * Registers a worker's URL as a Traefik Redis-provider server entry so the proxy routes to it.
+ * Entries have no TTL; they are removed only by `deregister`.
+ */
 export class ValkeyWorkerRegistry implements WorkerRegistry {
+  /**
+   * Creates a registry that stores worker URLs through `kv` and logs through `log`.
+   */
   constructor(
     private readonly kv: KvClient,
     private readonly log: OrreryLogger,
   ) {}
 
+  /** Writes the worker URL (must be absolute http/https) under its Traefik key. Throws on invalid input or a Valkey failure. */
   async register(reg: WorkerRegistration): Promise<void> {
     const key = workerServerKey(reg.module, reg.workerId);
     assertHttpUrl(reg.url);
@@ -49,6 +57,7 @@ export class ValkeyWorkerRegistry implements WorkerRegistry {
     );
   }
 
+  /** Deletes the worker's key; logs a warning, but does not throw, if it was already gone. */
   async deregister(reg: WorkerRegistration): Promise<void> {
     const key = workerServerKey(reg.module, reg.workerId);
     let removed: number;

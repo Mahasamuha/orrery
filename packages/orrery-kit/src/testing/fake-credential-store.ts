@@ -1,7 +1,10 @@
 import type { BackendCredential, CredentialStore } from '../types.js';
 
+/** One recorded call on a {@link FakeCredentialStore}. */
 export interface CredentialStoreCall {
+  /** Which store method was called. */
   op: 'get' | 'put' | 'delete';
+  /** The user subject the call was made for. */
   sub: string;
 }
 
@@ -41,12 +44,14 @@ export class FakeCredentialStore implements CredentialStore {
     return this.store.get(sub);
   }
 
+  /** Stores the credential for `sub`, replacing any existing one. */
   // eslint-disable-next-line @typescript-eslint/require-await
   async put(sub: string, credential: BackendCredential): Promise<void> {
     this.enter('put', sub);
     this.store.set(sub, credential);
   }
 
+  /** Removes the credential for `sub`; a no-op if none is stored. */
   // eslint-disable-next-line @typescript-eslint/require-await
   async delete(sub: string): Promise<void> {
     this.enter('delete', sub);

@@ -1,4 +1,10 @@
-import { InvalidRequestError, OrreryModule } from '@mahasamuha/orrery-kit';
+import {
+  InvalidRequestError,
+  isLoopbackHostname,
+  OrreryModule,
+  RequiredTogether,
+  SettingsRule,
+} from '@mahasamuha/orrery-kit';
 import type {
   BackendCredential,
   LinkCompleteContext,
@@ -7,7 +13,9 @@ import type {
   ModuleSettings,
   OrreryError,
   ScopeDefinition,
+  SettingsRuleProblem,
 } from '@mahasamuha/orrery-kit';
+import { z } from 'zod';
 import { buildAuthorizeRedirect, completeVikunjaLink } from './link.js';
 import type { VikunjaLinkSettings } from './link.js';
 import { VikunjaApiError, VikunjaClient } from './vikunja/client.js';
@@ -16,52 +24,88 @@ const DEFAULT_TOKEN_TTL_DAYS = 90;
 const MAX_TOKEN_TTL_DAYS = 365;
 const START_LINK_TIMEOUT_MS = 10_000;
 
-/** URL.hostname keeps the brackets on IPv6 literals. Mirrors LOOPBACK in the kit's asterism-client. */
-const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
+const TTL_MESSAGE = `must be an integer from 1 to ${String(MAX_TOKEN_TTL_DAYS)}`;
+
+type BaseUrl = { readonly url: string } | { readonly message: string };
 
 /**
- * Origin plus path without trailing slashes; query and fragment are rejected. https is required;
- * http only for loopback hosts or when `allowHttp` is set. Messages never echo the value.
+ * Checks that do not depend on other settings: a valid http(s) URL with no query or fragment.
+ * Returns origin plus path without trailing slashes. Messages never echo the value.
  */
-function parseBaseUrl(raw: string, allowHttp: boolean): string {
+function parseBaseUrl(raw: string): BaseUrl {
   let url: URL;
   try {
     url = new URL(raw);
-  } catch (cause) {
-    throw new Error('ORRERY_TASKS_VIKUNJA_URL is not a valid URL', { cause });
+  } catch {
+    return { message: 'is not a valid URL' };
   }
-  const httpAllowed = url.protocol === 'http:' && (allowHttp || LOOPBACK.has(url.hostname));
-  if (url.protocol !== 'https:' && !httpAllowed) {
-    throw new Error(
-      'ORRERY_TASKS_VIKUNJA_URL must use https: (http: only for loopback hosts, or with ORRERY_TASKS_VIKUNJA_ALLOW_HTTP=true)',
-    );
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    return { message: 'must be an http: or https: URL' };
   }
   if (url.search !== '' || url.hash !== '' || raw.includes('?') || raw.includes('#')) {
-    throw new Error('ORRERY_TASKS_VIKUNJA_URL must not contain a query string or fragment');
+    return { message: 'must not contain a query string or fragment' };
   }
-  return (url.origin + url.pathname).replace(/\/+$/, '');
+  return { url: (url.origin + url.pathname).replace(/\/+$/, '') };
 }
 
-function parseAllowHttp(raw: string | undefined): boolean {
-  if (raw === undefined) return false;
-  if (raw !== 'true')
-    throw new Error('ORRERY_TASKS_VIKUNJA_ALLOW_HTTP must be exactly "true" when set');
-  return true;
-}
+/** Environment variables of the tasks module, keyed without the `ORRERY_TASKS__` prefix. */
+export const tasksSettings = {
+  VIKUNJA_URL: z.string().transform((raw, ctx) => {
+    const parsed = parseBaseUrl(raw);
+    if ('message' in parsed) {
+      ctx.issues.push({ code: 'custom', message: parsed.message, input: raw });
+      return z.NEVER;
+    }
+    return parsed.url;
+  }),
+  VIKUNJA_OIDC_PROVIDER: z.string(),
+  TOKEN_TTL_DAYS: z
+    .string()
+    .regex(/^\d+$/, TTL_MESSAGE)
+    .transform(Number)
+    .pipe(z.number().int().min(1, TTL_MESSAGE).max(MAX_TOKEN_TTL_DAYS, TTL_MESSAGE))
+    .default(DEFAULT_TOKEN_TTL_DAYS),
+  VIKUNJA_ALLOW_HTTP: z
+    .literal('true', { error: 'must be exactly "true" when set' })
+    .optional()
+    .transform((v) => v === 'true'),
+  IDENTITY_CLAIM: z.string().optional(),
+  IDENTITY_LINK_KEY: z.string().optional(),
+};
 
-function parseTokenTtlDays(raw: string | undefined): number {
-  if (raw === undefined) return DEFAULT_TOKEN_TTL_DAYS;
-  const days = /^\d+$/.test(raw) ? Number(raw) : NaN;
-  if (!Number.isInteger(days) || days < 1 || days > MAX_TOKEN_TTL_DAYS) {
-    throw new Error(
-      `ORRERY_TASKS_TOKEN_TTL_DAYS must be an integer from 1 to ${String(MAX_TOKEN_TTL_DAYS)}`,
-    );
+/** Plain http is only for loopback hosts, or when VIKUNJA_ALLOW_HTTP is set. */
+class HttpOnlyForLoopbackRule extends SettingsRule<
+  typeof tasksSettings,
+  'VIKUNJA_URL' | 'VIKUNJA_ALLOW_HTTP'
+> {
+  readonly keys = ['VIKUNJA_URL', 'VIKUNJA_ALLOW_HTTP'] as const;
+
+  check(values: {
+    readonly VIKUNJA_URL: string;
+    readonly VIKUNJA_ALLOW_HTTP: boolean;
+  }): SettingsRuleProblem | undefined {
+    const url = new URL(values.VIKUNJA_URL);
+    if (
+      url.protocol === 'https:' ||
+      values.VIKUNJA_ALLOW_HTTP ||
+      isLoopbackHostname(url.hostname)
+    ) {
+      return undefined;
+    }
+    return {
+      key: 'VIKUNJA_URL',
+      message: 'must use https: (http: only for loopback hosts, or with VIKUNJA_ALLOW_HTTP=true)',
+    };
   }
-  return days;
 }
 
-export class TasksModule extends OrreryModule<VikunjaClient> {
+export class TasksModule extends OrreryModule<VikunjaClient, typeof tasksSettings> {
   readonly name = 'tasks';
+  override readonly settings = tasksSettings;
+  override readonly settingsRules = [
+    new HttpOnlyForLoopbackRule(),
+    new RequiredTogether('IDENTITY_CLAIM', 'IDENTITY_LINK_KEY'),
+  ];
   readonly displayName = 'Tasks';
   override readonly backendName = 'Vikunja';
   readonly scopes: readonly ScopeDefinition[] = [
@@ -73,46 +117,15 @@ export class TasksModule extends OrreryModule<VikunjaClient> {
 
   #linkSettings: VikunjaLinkSettings | undefined;
 
-  /**
-   * Invalid values throw one Error listing every problem, which the kit's configureModule turns
-   * into a config problem next to the `require` problems. A missing URL or provider is recorded
-   * by `require` only.
-   */
-  override configure(settings: ModuleSettings): void {
-    const rawUrl = settings.require('VIKUNJA_URL');
-    const provider = settings.require('VIKUNJA_OIDC_PROVIDER');
-    const claim = settings.get('IDENTITY_CLAIM');
-    const linkKey = settings.get('IDENTITY_LINK_KEY');
-    const problems: string[] = [];
-    const attempt = <T>(fn: () => T, fallback: T): T => {
-      try {
-        return fn();
-      } catch (err) {
-        problems.push(err instanceof Error ? err.message : String(err));
-        return fallback;
-      }
-    };
-
-    if ((claim === undefined) !== (linkKey === undefined)) {
-      problems.push(
-        'ORRERY_TASKS_IDENTITY_CLAIM and ORRERY_TASKS_IDENTITY_LINK_KEY must be set together',
-      );
-    }
-    const tokenTtlDays = attempt(
-      () => parseTokenTtlDays(settings.get('TOKEN_TTL_DAYS')),
-      DEFAULT_TOKEN_TTL_DAYS,
-    );
-    const allowHttp = attempt(() => parseAllowHttp(settings.get('VIKUNJA_ALLOW_HTTP')), false);
-    // require() returned '' for a missing URL and already recorded the problem; skip parsing.
-    const baseUrl = rawUrl === '' ? '' : attempt(() => parseBaseUrl(rawUrl, allowHttp), '');
-
-    if (problems.length > 0) throw new Error(problems.join('; '));
-
+  override configure({ values: v }: ModuleSettings<typeof tasksSettings>): void {
     this.#linkSettings = {
-      baseUrl,
-      provider,
-      tokenTtlDays,
-      ...(claim !== undefined && linkKey !== undefined && { identity: { claim, linkKey } }),
+      baseUrl: v.VIKUNJA_URL,
+      provider: v.VIKUNJA_OIDC_PROVIDER,
+      tokenTtlDays: v.TOKEN_TTL_DAYS,
+      ...(v.IDENTITY_CLAIM !== undefined &&
+        v.IDENTITY_LINK_KEY !== undefined && {
+          identity: { claim: v.IDENTITY_CLAIM, linkKey: v.IDENTITY_LINK_KEY },
+        }),
     };
   }
 

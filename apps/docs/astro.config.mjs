@@ -1,5 +1,6 @@
 // @ts-check
 import starlight from '@astrojs/starlight';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
 import starlightLinksValidator from 'starlight-links-validator';
 import starlightTypeDoc, { typeDocSidebarGroup } from 'starlight-typedoc';
@@ -31,6 +32,36 @@ export default defineConfig({
             treatWarningsAsErrors: true,
             // With two entry points the default README entry pages aren't generated.
             entryFileName: 'index',
+            // Hide members inherited from outside the kit (Error's stack, cause, captureStackTrace...).
+            plugin: [
+              fileURLToPath(new URL('./typedoc/hide-external-inherited.mjs', import.meta.url)),
+              // Runs TypeDoc's validation, which starlight-typedoc skips, and fails on warnings.
+              fileURLToPath(new URL('./typedoc/validate.mjs', import.meta.url)),
+            ],
+            // Every public item needs a doc comment; with treatWarningsAsErrors a gap fails the build.
+            validation: { notDocumented: true },
+            // TypeDoc's default kinds plus class constructors. Parameters are left out: their types
+            // are documented, and @param is used where a meaning isn't clear from the type.
+            requiredToBeDocumented: [
+              'Enum',
+              'EnumMember',
+              'Variable',
+              'Function',
+              'Class',
+              'Interface',
+              'Property',
+              'Method',
+              'Accessor',
+              'TypeAlias',
+              'Constructor',
+            ],
+            // Anonymous constructor types (`new () => ...`) in signatures; no comment can reach them.
+            intentionallyNotDocumented: [
+              '@mahasamuha/orrery-kit.ModuleManifest.module.__type',
+              '@mahasamuha/orrery-kit.ModuleManifest.tools.__type',
+              '@mahasamuha/orrery-kit.defineModule.C.__type',
+              '@mahasamuha/orrery-kit/testing.createTestClient.C.__type',
+            ],
           },
         }),
       ],

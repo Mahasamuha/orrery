@@ -4,13 +4,19 @@ import type { OrreryLogger } from '../types.js';
 
 const MAX_DEPTH = 25;
 
+/** A loggable form of one error in a cause chain; message and stack are scrubbed of secrets. */
 export interface SerializedError {
+  /** The error's `name`, or `typeof` the value when a non-Error was thrown. */
   name: string;
+  /** The error message, scrubbed of secrets. */
   message: string;
+  /** The stack trace, scrubbed of secrets. */
   stack?: string;
   /** The error's own `code` property (e.g. ECONNREFUSED, LINK_REQUIRED), logged as `errorCode` so it never collides with an OAuth `code`. */
   errorCode?: string;
+  /** The error's own string `reason` property, if it has one. */
   reason?: string;
+  /** The error's own numeric `status` property (e.g. an HTTP status), if it has one. */
   status?: number;
 }
 
@@ -87,10 +93,12 @@ function serializeOne(value: unknown): SerializedError {
   return out;
 }
 
+/** Serializes `err` and every `cause` beneath it (see `errorChain`) for logging. */
 export function serializeChain(err: unknown): SerializedError[] {
   return errorChain(err).map(serializeOne);
 }
 
+/** Logs the full cause chain of `err` at error level under `errorChain`, alongside `fields`. */
 export function logErrorChain(
   log: OrreryLogger,
   err: unknown,
@@ -100,6 +108,7 @@ export function logErrorChain(
   log.error({ ...fields, errorChain: serializeChain(err) }, msg);
 }
 
+/** Records each error in the chain as a span exception (scrubbed) and marks the span as errored; no-op without a span. */
 export function recordErrorChain(span: Span | undefined, err: unknown): void {
   if (span === undefined) return;
   for (const e of errorChain(err)) {

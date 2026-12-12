@@ -1,10 +1,15 @@
 import { TokenValidationError } from '@mahasamuha/asterism-verify';
 import type { Principal, TokenValidationReason, Verifier } from '@mahasamuha/asterism-verify';
 
+/** Options for {@link FakeVerifier.issue}. */
 export interface IssueOptions {
+  /** Token subject; becomes `Principal.subject`. */
   sub: string;
+  /** Scopes granted to the token. Default: none. */
   scopes?: readonly string[];
+  /** Becomes `Principal.clientId`. Default `'test-client'`. */
   clientId?: string;
+  /** Extra claims, exposed as `Principal.claims`. Default: none. */
   claims?: Record<string, unknown>;
   /** Default 3600. Zero or negative issues an already-expired token. */
   expiresInSeconds?: number;
@@ -14,6 +19,7 @@ export interface IssueOptions {
   issuer?: string;
 }
 
+/** Expectations the fake verifier enforces on every token. */
 export interface FakeVerifierOptions {
   /** When set, verify() rejects tokens whose audience differs, like the real verifier. */
   audience?: string;
@@ -47,6 +53,7 @@ interface Issued {
   readonly issuer: string | undefined;
 }
 
+/** Creates a {@link FakeVerifier}. `expected` sets the audience and issuer it enforces; both are unchecked by default. */
 export function createFakeVerifier(expected: FakeVerifierOptions = {}): FakeVerifier {
   const issued = new Map<string, Issued>();
   const verifyCalls: string[] = [];

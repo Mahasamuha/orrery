@@ -106,9 +106,9 @@ async function baseEnv(): Promise<{ env: Record<string, string>; port: number }>
       ORRERY_ASTERISM_ISSUER: ISSUER,
       ORRERY_ADVERTISE_HOST: 'worker.test',
       ORRERY_WORKER_ID: 'w1',
-      ORRERY_ALPHA_PORT: String(port),
-      ORRERY_ALPHA_HOST: '127.0.0.1',
-      ORRERY_ALPHA_PUBLIC_URL: `http://localhost:${String(port)}`,
+      ORRERY_ALPHA__PORT: String(port),
+      ORRERY_ALPHA__HOST: '127.0.0.1',
+      ORRERY_ALPHA__PUBLIC_URL: `http://localhost:${String(port)}`,
     },
   };
 }

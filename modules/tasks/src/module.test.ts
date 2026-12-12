@@ -1,7 +1,6 @@
 import {
   ConfigError,
   InvalidRequestError,
-  createModuleSettings,
   defineModule,
   renderError,
 } from '@mahasamuha/orrery-kit';
@@ -17,19 +16,14 @@ const BASE = {
   VIKUNJA_OIDC_PROVIDER: 'authentik',
 };
 
-/** Instance for exercising link/client methods; settings go through the kit's real `require`/`get`. */
-function configured(env: Record<string, string> = {}): TasksModule {
-  const all: Record<string, string> = { ...BASE, ...env };
-  const module = new TasksModule();
-  const { settings, problems } = createModuleSettings('tasks', (v) =>
-    v.startsWith('ORRERY_TASKS_') ? all[v.slice('ORRERY_TASKS_'.length)] : undefined,
-  );
-  module.configure(settings);
-  expect(problems).toEqual([]);
-  return module;
-}
-
 const manifest = defineModule({ module: TasksModule, tools });
+
+/** Instance configured through the kit's real settings path, for link/client methods. */
+function configured(env: Record<string, string> = {}): TasksModule {
+  const client = createTestClient(manifest, { settings: { ...BASE, ...env } });
+  void client.close();
+  return client.module;
+}
 
 /** Runs the kit's real configure path (configureModule via createTestClient); returns its problems. */
 async function configProblems(settings: Record<string, string>): Promise<readonly string[]> {
@@ -41,8 +35,6 @@ async function configProblems(settings: Record<string, string>): Promise<readonl
   }
   return [];
 }
-
-const PREFIX = 'module tasks: configure failed: ';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -90,43 +82,43 @@ describe('configure', () => {
 
   it('reports missing URL and provider together', async () => {
     expect(await configProblems({})).toEqual([
-      'ORRERY_TASKS_VIKUNJA_URL is required by module tasks',
-      'ORRERY_TASKS_VIKUNJA_OIDC_PROVIDER is required by module tasks',
+      'ORRERY_TASKS__VIKUNJA_URL is required by module tasks',
+      'ORRERY_TASKS__VIKUNJA_OIDC_PROVIDER is required by module tasks',
     ]);
   });
 
   it.each([
-    ['not a url', 'not a url', 'ORRERY_TASKS_VIKUNJA_URL is not a valid URL'],
+    ['not a url', 'not a url', 'ORRERY_TASKS__VIKUNJA_URL: is not a valid URL'],
     [
       'non-http scheme',
       'ftp://vk.example.com',
-      'ORRERY_TASKS_VIKUNJA_URL must use https: (http: only for loopback hosts, or with ORRERY_TASKS_VIKUNJA_ALLOW_HTTP=true)',
+      'ORRERY_TASKS__VIKUNJA_URL: must be an http: or https: URL',
     ],
     [
       'query string',
       'https://vk.example.com/?x=1',
-      'ORRERY_TASKS_VIKUNJA_URL must not contain a query string or fragment',
+      'ORRERY_TASKS__VIKUNJA_URL: must not contain a query string or fragment',
     ],
     [
       'empty query marker',
       'https://vk.example.com?',
-      'ORRERY_TASKS_VIKUNJA_URL must not contain a query string or fragment',
+      'ORRERY_TASKS__VIKUNJA_URL: must not contain a query string or fragment',
     ],
     [
       'fragment',
       'https://vk.example.com/#frag',
-      'ORRERY_TASKS_VIKUNJA_URL must not contain a query string or fragment',
+      'ORRERY_TASKS__VIKUNJA_URL: must not contain a query string or fragment',
     ],
   ])('rejects an invalid URL (%s) without echoing it', async (_label, url, message) => {
-    expect(await configProblems({ ...BASE, VIKUNJA_URL: url })).toEqual([PREFIX + message]);
+    expect(await configProblems({ ...BASE, VIKUNJA_URL: url })).toEqual([message]);
   });
 
   const HTTPS_REQUIRED =
-    'ORRERY_TASKS_VIKUNJA_URL must use https: (http: only for loopback hosts, or with ORRERY_TASKS_VIKUNJA_ALLOW_HTTP=true)';
+    'ORRERY_TASKS__VIKUNJA_URL: must use https: (http: only for loopback hosts, or with VIKUNJA_ALLOW_HTTP=true)';
 
   it('requires https for non-loopback hosts', async () => {
     expect(await configProblems({ ...BASE, VIKUNJA_URL: 'http://vikunja:3456' })).toEqual([
-      PREFIX + HTTPS_REQUIRED,
+      HTTPS_REQUIRED,
     ]);
   });
 
@@ -149,7 +141,7 @@ describe('configure', () => {
 
   it.each(['1', 'TRUE', 'yes', 'false'])('rejects VIKUNJA_ALLOW_HTTP=%s', async (value) => {
     expect(await configProblems({ ...BASE, VIKUNJA_ALLOW_HTTP: value })).toEqual([
-      PREFIX + 'ORRERY_TASKS_VIKUNJA_ALLOW_HTTP must be exactly "true" when set',
+      'ORRERY_TASKS__VIKUNJA_ALLOW_HTTP: must be exactly "true" when set',
     ]);
   });
 
@@ -157,19 +149,50 @@ describe('configure', () => {
     expect(await configProblems({ ...BASE, TOKEN_TTL_DAYS: ttl })).toEqual([]);
   });
 
-  it.each(['0', '366', '1.5', 'abc', '-1', '1e1'])('rejects TOKEN_TTL_DAYS=%s', async (ttl) => {
-    expect(await configProblems({ ...BASE, TOKEN_TTL_DAYS: ttl })).toEqual([
-      PREFIX + 'ORRERY_TASKS_TOKEN_TTL_DAYS must be an integer from 1 to 365',
-    ]);
-  });
+  it.each(['0', '366', '1.5', 'abc', '-1', '1e1', '+5'])(
+    'rejects TOKEN_TTL_DAYS=%s',
+    async (ttl) => {
+      expect(await configProblems({ ...BASE, TOKEN_TTL_DAYS: ttl })).toEqual([
+        'ORRERY_TASKS__TOKEN_TTL_DAYS: must be an integer from 1 to 365',
+      ]);
+    },
+  );
+
+  const IDENTITY_PAIR =
+    'module tasks settings: IDENTITY_CLAIM and IDENTITY_LINK_KEY must be set together';
 
   it('rejects only one of the identity settings', async () => {
     for (const env of [{ IDENTITY_CLAIM: 'uid' }, { IDENTITY_LINK_KEY: 'orrery' }]) {
-      expect(await configProblems({ ...BASE, ...env })).toEqual([
-        PREFIX +
-          'ORRERY_TASKS_IDENTITY_CLAIM and ORRERY_TASKS_IDENTITY_LINK_KEY must be set together',
-      ]);
+      expect(await configProblems({ ...BASE, ...env })).toEqual([IDENTITY_PAIR]);
     }
+  });
+
+  it('reports a missing provider together with a bad URL and TTL', async () => {
+    expect(
+      await configProblems({
+        VIKUNJA_URL: 'ftp://x',
+        TOKEN_TTL_DAYS: '0',
+        IDENTITY_CLAIM: 'uid',
+      }),
+    ).toEqual([
+      'ORRERY_TASKS__VIKUNJA_URL: must be an http: or https: URL',
+      'ORRERY_TASKS__VIKUNJA_OIDC_PROVIDER is required by module tasks',
+      'ORRERY_TASKS__TOKEN_TTL_DAYS: must be an integer from 1 to 365',
+      IDENTITY_PAIR,
+    ]);
+  });
+
+  it('warns about a mistyped variable with a suggestion', async () => {
+    const client = createTestClient(manifest, {
+      settings: { ...BASE, VIKUNJA_ALOW_HTTP: 'true' },
+    });
+    expect(client.logs.entries).toContainEqual(
+      expect.objectContaining({
+        level: 'warn',
+        msg: 'ORRERY_TASKS__VIKUNJA_ALOW_HTTP is set but module tasks does not declare it (did you mean ORRERY_TASKS__VIKUNJA_ALLOW_HTTP?)',
+      }),
+    );
+    await client.close();
   });
 
   it('accepts both identity settings', async () => {
@@ -178,7 +201,7 @@ describe('configure', () => {
     ).toEqual([]);
   });
 
-  it('reports every invalid setting in one problem, without echoing values', async () => {
+  it('reports every invalid setting as its own problem, without echoing values', async () => {
     const problems = await configProblems({
       VIKUNJA_URL: 'http://secret-host.example',
       VIKUNJA_OIDC_PROVIDER: 'authentik',
@@ -186,12 +209,9 @@ describe('configure', () => {
       IDENTITY_CLAIM: 'uid',
     });
     expect(problems).toEqual([
-      PREFIX +
-        [
-          'ORRERY_TASKS_IDENTITY_CLAIM and ORRERY_TASKS_IDENTITY_LINK_KEY must be set together',
-          'ORRERY_TASKS_TOKEN_TTL_DAYS must be an integer from 1 to 365',
-          HTTPS_REQUIRED,
-        ].join('; '),
+      'ORRERY_TASKS__TOKEN_TTL_DAYS: must be an integer from 1 to 365',
+      HTTPS_REQUIRED,
+      IDENTITY_PAIR,
     ]);
     expect(problems.join('')).not.toContain('secret-host');
     expect(problems.join('')).not.toContain('nope');

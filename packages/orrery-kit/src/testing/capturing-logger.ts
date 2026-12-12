@@ -1,13 +1,18 @@
 import type { OrreryLogger } from '../types.js';
 
+/** One captured log call. */
 export interface LogEntry {
+  /** The logger method that was called. */
   level: 'debug' | 'info' | 'warn' | 'error';
+  /** The message argument. */
   msg: string;
   /** Call fields with every ancestor `child()` binding merged in (call fields win). */
   fields: Record<string, unknown>;
 }
 
+/** A logger that records every call instead of writing it anywhere. */
 export interface CapturingLogger {
+  /** The root logger to pass to the code under test. */
   logger: OrreryLogger;
   /** Shared by the root logger and all its children. */
   entries: readonly LogEntry[];
@@ -15,6 +20,7 @@ export interface CapturingLogger {
   dump(): string;
 }
 
+/** Creates a {@link CapturingLogger} with no entries. */
 export function createCapturingLogger(): CapturingLogger {
   const entries: LogEntry[] = [];
 

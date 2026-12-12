@@ -8,7 +8,12 @@ import { hostname } from 'node:os';
 import { createVerifier } from '@mahasamuha/asterism-verify';
 import type { Verifier } from '@mahasamuha/asterism-verify';
 import type { FastMCP, RemoteAuthProvider, TokenVerifier } from '@prefecthq/fastmcp-ts/server';
-import { ConfigError, parseRuntimeConfig, validateShutdownTimings } from './config.js';
+import {
+  ConfigError,
+  parseRuntimeConfig,
+  unknownProcessEnvWarnings,
+  validateShutdownTimings,
+} from './config.js';
 import { logErrorChain } from './errors/index.js';
 import { createLogger } from './logging.js';
 import { createAsterismClient } from './link/asterism-client.js';
@@ -32,12 +37,15 @@ import type {
   LinkStore,
   ModuleRuntimeConfig,
   OrreryLogger,
+  OrreryRuntimeConfig,
   WorkerRegistration,
   WorkerRegistry,
 } from './types.js';
 import { configureModule } from './settings.js';
 
+/** Options for {@link startOrrery}. Everything except `available` is an override, mostly for tests. */
 export interface StartOptions {
+  /** Every module manifest this image can run; `ORRERY_MODULES` selects which start. */
   readonly available: readonly ModuleManifest[];
   /** Default: process.env. */
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -94,14 +102,21 @@ export interface StartOptions {
   readonly exit?: (code: number) => void;
 }
 
+/** A module that {@link startOrrery} has started and registered. */
 export interface RunningModule {
+  /** Module name. */
   readonly name: string;
+  /** Address the worker registered for routing (`http://<host>:<port>`), not the public URL. */
   readonly url: string;
+  /** What was written to the worker registry. */
   readonly registration: WorkerRegistration;
+  /** The listening FastMCP server. */
   readonly server: FastMCP;
 }
 
+/** Handle returned by {@link startOrrery}. */
 export interface RunningOrrery {
+  /** The started modules, in `ORRERY_MODULES` order. */
   readonly modules: readonly RunningModule[];
   /**
    * Idempotent graceful shutdown. If the stop deadline passes, this logs and resolves anyway
@@ -203,11 +218,26 @@ async function stopModules(
   }
 }
 
+/**
+ * Process entrypoint: reads the environment, validates config and manifests, then starts and
+ * registers every module selected by `ORRERY_MODULES`. Rejects (after rolling back) if any step fails.
+ */
 export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
   const env = opts.env ?? process.env;
 
   const names = readModuleNames(opts.available);
-  const config = parseRuntimeConfig(env, names);
+  // Computed before parsing: a typo'd variable is often what breaks the config, so the hint
+  // must reach the operator in the ConfigError too.
+  const envWarnings = unknownProcessEnvWarnings(env, names);
+  let config: OrreryRuntimeConfig;
+  try {
+    config = parseRuntimeConfig(env, names);
+  } catch (err) {
+    if (err instanceof ConfigError && envWarnings.length > 0) {
+      throw new ConfigError([...err.problems, ...envWarnings], { cause: err });
+    }
+    throw err;
+  }
   const log = opts.logger ?? createLogger({ level: config.logLevel, name: 'orrery' });
   const drainMs = opts.drainMs ?? config.shutdownDrainMs;
   const stopTimeoutMs = opts.stopTimeoutMs ?? config.shutdownTimeoutMs;
@@ -218,6 +248,7 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
     'stopTimeoutMs',
   );
   if (timingProblems.length > 0) throw new ConfigError(timingProblems);
+  for (const warning of envWarnings) log.warn({}, warning);
   const exit = opts.exit ?? ((code: number): void => process.exit(code));
 
   // fastmcp's run() reads process.env.MCP_TRANSPORT (not opts.env) and lets it override the
@@ -256,9 +287,10 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
   const settingsProblems: string[] = [];
   const settingsCauses: unknown[] = [];
   for (const { loaded } of loadedModules) {
-    const result = configureModule(loaded.module, (key) => env[key]);
+    const result = configureModule(loaded.module, env);
     settingsProblems.push(...result.problems);
     settingsCauses.push(...result.causes);
+    for (const warning of result.warnings) log.warn({ module: loaded.module.name }, warning);
   }
   if (settingsProblems.length > 0) {
     throw new ConfigError(

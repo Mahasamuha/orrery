@@ -1,10 +1,19 @@
 import { MODULE_NAME_RE } from './names.js';
+import { closestMatch } from './suggest.js';
 import { DEFAULT_LINK_FLOW_TTL_MS, DEFAULT_LINK_TTL_MS, MAX_TIMER_MS } from './limits.js';
 import type { ModuleRuntimeConfig, ModuleValkeyConfig, OrreryRuntimeConfig } from './types.js';
 
+/** Thrown when configuration is invalid; `problems` lists every violation, none containing secret values. */
 export class ConfigError extends Error {
+  /** One message per problem found. */
   readonly problems: readonly string[];
 
+  /**
+   * Built by the kit when configuration is invalid; not normally constructed by module code.
+   * The message lists every problem, one per line.
+   *
+   * @param problems - One message per problem found.
+   */
   constructor(problems: readonly string[], options?: ErrorOptions) {
     super(
       `Invalid orrery configuration (${String(problems.length)} problem(s)):\n${problems.join('\n')}`,
@@ -27,8 +36,15 @@ function isLogLevel(value: string): value is OrreryRuntimeConfig['logLevel'] {
   return (LOG_LEVELS as readonly string[]).includes(value);
 }
 
-/** Matches what asterism-verify accepts for plain http (jwks-cache.js assertSecureUrl). */
-function isLoopbackHostname(hostname: string): boolean {
+/**
+ * True for the hostnames asterism-verify accepts over plain http (jwks-cache.js assertSecureUrl):
+ * `localhost`, `127.0.0.1` and `[::1]`. Pass `URL.hostname`, which keeps the brackets on IPv6
+ * literals, so the IPv6 form to match is `[::1]`, not `::1`.
+ *
+ * @param hostname - A `URL.hostname` value.
+ * @returns Whether the host is a loopback address.
+ */
+export function isLoopbackHostname(hostname: string): boolean {
   return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
 }
 
@@ -101,7 +117,7 @@ function parseValkeyUrl(raw: string, problems: string[]): string | undefined {
   }
   if (url.username !== '' || url.password !== '') {
     problems.push(
-      'ORRERY_VALKEY_URL must not contain credentials: set ORRERY_<MODULE>_VALKEY_USER and ORRERY_<MODULE>_VALKEY_PASSWORD(_FILE) instead',
+      'ORRERY_VALKEY_URL must not contain credentials: set ORRERY_<MODULE>__VALKEY_USER and ORRERY_<MODULE>__VALKEY_PASSWORD(_FILE) instead',
     );
     return undefined;
   }
@@ -144,9 +160,13 @@ function parseModuleValkey(
   return { username, password, sealKeyFile };
 }
 
-/** `my-mod` -> `ORRERY_MY_MOD_` */
+/**
+ * `my-mod` -> `ORRERY_MY_MOD__`. The `__` separates the module name from the key. Module names
+ * can't produce `__` and keys can't contain it, so the first `__` in a variable name always
+ * marks the split: no two modules share a variable, and none equals a process-wide one.
+ */
 export function envPrefix(name: string): string {
-  return `ORRERY_${name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_`;
+  return `ORRERY_${name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}__`;
 }
 
 /** Per-module keys the kit reads itself; module settings may not reuse them. */
@@ -160,6 +180,57 @@ export const KIT_OWNED_MODULE_KEYS: readonly string[] = [
 ];
 /** Every per-module key starting with this is kit-owned (Valkey credentials). */
 export const KIT_OWNED_MODULE_KEY_PREFIX = 'VALKEY_';
+
+/** Every process-wide `ORRERY_*` variable the kit reads (those without a `__`). */
+export const PROCESS_ENV_VARS: readonly string[] = [
+  'ORRERY_MODULES',
+  'ORRERY_ASTERISM_ISSUER',
+  'ORRERY_SHUTDOWN_DRAIN_MS',
+  'ORRERY_SHUTDOWN_TIMEOUT_MS',
+  'ORRERY_LOG_LEVEL',
+  'ORRERY_VALKEY_URL',
+  'ORRERY_LINK_CLIENT_ID',
+  'ORRERY_LINK_TTL_MS',
+  'ORRERY_LINK_FLOW_TTL_MS',
+  'ORRERY_WORKER_ID',
+  'ORRERY_ADVERTISE_HOST',
+];
+
+/**
+ * Warnings (never failures) about `ORRERY_*` variables nothing will read: a variable without
+ * `__` that the kit does not know (with a suggestion within two edits), and an
+ * `ORRERY_<X>__*` variable where `<X>` is none of `moduleNames` (the modules in this image;
+ * modules available but not selected in `ORRERY_MODULES` are not flagged). Names only, never values.
+ */
+export function unknownProcessEnvWarnings(env: Env, moduleNames: readonly string[]): string[] {
+  const modulePrefixes = moduleNames.map(envPrefix);
+  const warnings: string[] = [];
+  for (const envVar of Object.keys(env)) {
+    if (!envVar.startsWith('ORRERY_')) continue;
+    const split = envVar.indexOf('__');
+    if (split === -1) {
+      if (PROCESS_ENV_VARS.includes(envVar)) continue;
+      // Pre-rename single-underscore form (ORRERY_TASKS_PORT): prefer the longest module match.
+      const legacy = moduleNames
+        .map(envPrefix)
+        .filter(
+          (prefix) => envVar.length > prefix.length - 1 && envVar.startsWith(prefix.slice(0, -1)),
+        )
+        .sort((a, b) => b.length - a.length)[0];
+      const hint =
+        legacy === undefined
+          ? closestMatch(envVar, PROCESS_ENV_VARS)
+          : `${legacy}${envVar.slice(legacy.length - 1)}`;
+      warnings.push(
+        `${envVar} is set but orrery does not read it${hint ? ` (did you mean ${hint}?)` : ''}`,
+      );
+    } else if (!modulePrefixes.some((prefix) => envVar.startsWith(prefix))) {
+      const x = envVar.slice('ORRERY_'.length, split);
+      warnings.push(`${envVar} is set but there is no module ${x} in this image`);
+    }
+  }
+  return warnings;
+}
 
 function parseModule(
   name: string,
@@ -219,6 +290,10 @@ function parseModule(
   return { name, port, host, publicUrl, audience, mcpPath, ...(valkey ? { valkey } : {}) };
 }
 
+/**
+ * Parses the process-wide `ORRERY_*` environment into {@link OrreryRuntimeConfig}, for the
+ * modules named in `available`. Throws a `ConfigError` listing every problem.
+ */
 export function parseRuntimeConfig(env: Env, available: readonly string[]): OrreryRuntimeConfig {
   const problems: string[] = [];
 

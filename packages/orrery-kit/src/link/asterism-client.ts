@@ -3,25 +3,38 @@
  * URL, and the authorization-code exchange (public client + PKCE). Token verification is not
  * here; callers use asterism-verify's Verifier on the returned access token.
  */
+import { isLoopbackHostname } from '../config.js';
 import { isPlainObject } from '../guards.js';
 
+/** Parameters for building the Asterism authorization URL. */
 export interface AuthorizeParams {
+  /** OAuth client id of this deployment's Asterism client. */
   readonly clientId: string;
+  /** Callback URL Asterism redirects back to after authorization. */
   readonly redirectUri: string;
   /** RFC 8707 resource indicator: the module audience. */
   readonly resource: string;
+  /** Opaque value echoed back on the redirect, used to correlate the callback with the flow. */
   readonly state: string;
+  /** PKCE S256 challenge derived from the code verifier. */
   readonly codeChallenge: string;
 }
 
+/** Parameters for exchanging an authorization code for an access token. */
 export interface ExchangeParams {
+  /** OAuth client id; must match the one used for the authorize request. */
   readonly clientId: string;
+  /** Callback URL; must match the one used for the authorize request. */
   readonly redirectUri: string;
+  /** RFC 8707 resource indicator (module audience); must match the authorize request. */
   readonly resource: string;
+  /** Authorization code received on the redirect. */
   readonly code: string;
+  /** PKCE code verifier whose S256 challenge was sent in the authorize request. */
   readonly codeVerifier: string;
 }
 
+/** Client for the Asterism authorization server's authorize and token endpoints. */
 export interface AsterismClient {
   /** Authorization URL: response_type=code, S256 PKCE, deliberately no `scope`. */
   authorizeUrl(params: AuthorizeParams): Promise<string>;
@@ -29,8 +42,11 @@ export interface AsterismClient {
   exchangeCode(params: ExchangeParams): Promise<string>;
 }
 
+/** Options for {@link createAsterismClient}. */
 export interface AsterismClientOptions {
+  /** Asterism issuer URL; its metadata must report this exact value as `issuer`. */
   readonly issuer: string;
+  /** Replacement for the global `fetch`, e.g. for tests. */
   readonly fetch?: typeof fetch;
   /** Per-request timeout. Default 10 s. */
   readonly timeoutMs?: number;
@@ -42,7 +58,6 @@ interface Endpoints {
 }
 
 const DEFAULT_TIMEOUT_MS = 10_000;
-const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 function assertSecureEndpoint(name: string, value: unknown): string {
   if (typeof value !== 'string') throw new Error(`Asterism metadata: ${name} is missing`);
@@ -52,7 +67,10 @@ function assertSecureEndpoint(name: string, value: unknown): string {
   } catch (err) {
     throw new Error(`Asterism metadata: ${name} is not a URL`, { cause: err });
   }
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && LOOPBACK.has(url.hostname))) {
+  if (
+    url.protocol !== 'https:' &&
+    !(url.protocol === 'http:' && isLoopbackHostname(url.hostname))
+  ) {
     throw new Error(`Asterism metadata: ${name} must be https (or loopback http)`);
   }
   return url.toString();
@@ -65,6 +83,10 @@ export function metadataUrl(issuer: string): string {
   return `${url.origin}/.well-known/oauth-authorization-server${path}`;
 }
 
+/**
+ * Creates an Asterism client. Endpoints are discovered lazily from the issuer's RFC 8414 metadata
+ * and cached (failures are not); they must be https, or loopback http.
+ */
 export function createAsterismClient(opts: AsterismClientOptions): AsterismClient {
   const doFetch = opts.fetch ?? fetch;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;

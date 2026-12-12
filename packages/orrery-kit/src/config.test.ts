@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { ConfigError, parseRuntimeConfig } from './config.js';
+import { readFileSync } from 'node:fs';
+import {
+  ConfigError,
+  PROCESS_ENV_VARS,
+  envPrefix,
+  parseRuntimeConfig,
+  unknownProcessEnvWarnings,
+} from './config.js';
 import { DEFAULT_LINK_FLOW_TTL_MS, DEFAULT_LINK_TTL_MS } from './limits.js';
 
 const available = ['tasks', 'calendar', 'my-mod'];
@@ -7,13 +14,13 @@ const available = ['tasks', 'calendar', 'my-mod'];
 const base = {
   ORRERY_MODULES: 'tasks,calendar',
   ORRERY_ASTERISM_ISSUER: 'https://auth.example.com',
-  ORRERY_TASKS_PORT: '4101',
-  ORRERY_TASKS_PUBLIC_URL: 'https://tasks.example.com/',
-  ORRERY_CALENDAR_PORT: '4102',
-  ORRERY_CALENDAR_PUBLIC_URL: 'https://cal.example.com',
-  ORRERY_CALENDAR_HOST: '127.0.0.1',
-  ORRERY_CALENDAR_MCP_PATH: '/rpc',
-  ORRERY_CALENDAR_AUDIENCE: 'https://aud.example.com',
+  ORRERY_TASKS__PORT: '4101',
+  ORRERY_TASKS__PUBLIC_URL: 'https://tasks.example.com/',
+  ORRERY_CALENDAR__PORT: '4102',
+  ORRERY_CALENDAR__PUBLIC_URL: 'https://cal.example.com',
+  ORRERY_CALENDAR__HOST: '127.0.0.1',
+  ORRERY_CALENDAR__MCP_PATH: '/rpc',
+  ORRERY_CALENDAR__AUDIENCE: 'https://aud.example.com',
 };
 
 function problemsFor(env: Record<string, string | undefined>): readonly string[] {
@@ -112,19 +119,19 @@ describe('parseRuntimeConfig', () => {
 
   it('rejects duplicate audiences', () => {
     expect(
-      problemsFor({ ...base, ORRERY_TASKS_AUDIENCE: 'https://aud.example.com' }).join('\n'),
+      problemsFor({ ...base, ORRERY_TASKS__AUDIENCE: 'https://aud.example.com' }).join('\n'),
     ).toMatch(
-      /ORRERY_TASKS_AUDIENCE "https:\/\/aud.example.com" is already used by module "calendar"|ORRERY_CALENDAR_AUDIENCE .* already used by module "tasks"/,
+      /ORRERY_TASKS__AUDIENCE "https:\/\/aud.example.com" is already used by module "calendar"|ORRERY_CALENDAR__AUDIENCE .* already used by module "tasks"/,
     );
   });
 
   it('rejects duplicate public URL hosts', () => {
     expect(
-      problemsFor({ ...base, ORRERY_CALENDAR_PUBLIC_URL: 'http://tasks.example.com:81' }).join(
+      problemsFor({ ...base, ORRERY_CALENDAR__PUBLIC_URL: 'http://tasks.example.com:81' }).join(
         '\n',
       ),
     ).toMatch(
-      /ORRERY_CALENDAR_PUBLIC_URL host "tasks.example.com" is already used by module "tasks"/,
+      /ORRERY_CALENDAR__PUBLIC_URL host "tasks.example.com" is already used by module "tasks"/,
     );
   });
 
@@ -195,19 +202,19 @@ describe('parseRuntimeConfig', () => {
   });
 
   it.each(['12abc', '0', '1.5', '65536', '-1'])('rejects port %s', (port) => {
-    expect(problemsFor({ ...base, ORRERY_TASKS_PORT: port }).join('\n')).toMatch(
-      /ORRERY_TASKS_PORT must be/,
+    expect(problemsFor({ ...base, ORRERY_TASKS__PORT: port }).join('\n')).toMatch(
+      /ORRERY_TASKS__PORT must be/,
     );
   });
 
   it('requires port and public URL', () => {
     const p = problemsFor({
       ...base,
-      ORRERY_TASKS_PORT: undefined,
-      ORRERY_TASKS_PUBLIC_URL: undefined,
+      ORRERY_TASKS__PORT: undefined,
+      ORRERY_TASKS__PUBLIC_URL: undefined,
     }).join('\n');
-    expect(p).toMatch(/ORRERY_TASKS_PORT is required/);
-    expect(p).toMatch(/ORRERY_TASKS_PUBLIC_URL is required/);
+    expect(p).toMatch(/ORRERY_TASKS__PORT is required/);
+    expect(p).toMatch(/ORRERY_TASKS__PUBLIC_URL is required/);
   });
 
   it.each([
@@ -216,19 +223,19 @@ describe('parseRuntimeConfig', () => {
     'https://t.example.com/?a=1',
     'https://t.example.com/#f',
   ])('rejects public URL %s', (url) => {
-    expect(problemsFor({ ...base, ORRERY_TASKS_PUBLIC_URL: url }).join('\n')).toMatch(
-      /ORRERY_TASKS_PUBLIC_URL/,
+    expect(problemsFor({ ...base, ORRERY_TASKS__PUBLIC_URL: url }).join('\n')).toMatch(
+      /ORRERY_TASKS__PUBLIC_URL/,
     );
   });
 
   it('rejects MCP path without leading slash', () => {
-    expect(problemsFor({ ...base, ORRERY_TASKS_MCP_PATH: 'mcp' }).join('\n')).toMatch(
+    expect(problemsFor({ ...base, ORRERY_TASKS__MCP_PATH: 'mcp' }).join('\n')).toMatch(
       /MCP_PATH must start/,
     );
   });
 
   it('rejects duplicate ports', () => {
-    expect(problemsFor({ ...base, ORRERY_CALENDAR_PORT: '4101' }).join('\n')).toMatch(
+    expect(problemsFor({ ...base, ORRERY_CALENDAR__PORT: '4101' }).join('\n')).toMatch(
       /already used by module "tasks"/,
     );
   });
@@ -238,8 +245,8 @@ describe('parseRuntimeConfig', () => {
       {
         ORRERY_MODULES: 'my-mod',
         ORRERY_ASTERISM_ISSUER: 'https://auth.example.com',
-        ORRERY_MY_MOD_PORT: '4200',
-        ORRERY_MY_MOD_PUBLIC_URL: 'http://m.example.com',
+        ORRERY_MY_MOD__PORT: '4200',
+        ORRERY_MY_MOD__PUBLIC_URL: 'http://m.example.com',
       },
       available,
     );
@@ -254,7 +261,7 @@ describe('parseRuntimeConfig', () => {
     let error: unknown;
     try {
       parseRuntimeConfig(
-        { ORRERY_MODULES: 'tasks,nope', ORRERY_LOG_LEVEL: 'x', ORRERY_TASKS_PORT: 'abc' },
+        { ORRERY_MODULES: 'tasks,nope', ORRERY_LOG_LEVEL: 'x', ORRERY_TASKS__PORT: 'abc' },
         available,
       );
     } catch (err) {
@@ -272,17 +279,17 @@ describe('parseRuntimeConfig valkey', () => {
   const valkeyEnv = {
     ...base,
     ORRERY_VALKEY_URL: 'rediss://valkey:6379',
-    ORRERY_TASKS_VALKEY_USER: 'tasks',
-    ORRERY_TASKS_VALKEY_PASSWORD_FILE: '/run/secrets/tasks_pw',
-    ORRERY_TASKS_SEAL_KEY_FILE: '/run/secrets/tasks_seal',
-    ORRERY_CALENDAR_VALKEY_USER: 'calendar',
-    ORRERY_CALENDAR_VALKEY_PASSWORD: 'hunter2-secret',
-    ORRERY_CALENDAR_SEAL_KEY_FILE: '/run/secrets/cal_seal',
+    ORRERY_TASKS__VALKEY_USER: 'tasks',
+    ORRERY_TASKS__VALKEY_PASSWORD_FILE: '/run/secrets/tasks_pw',
+    ORRERY_TASKS__SEAL_KEY_FILE: '/run/secrets/tasks_seal',
+    ORRERY_CALENDAR__VALKEY_USER: 'calendar',
+    ORRERY_CALENDAR__VALKEY_PASSWORD: 'hunter2-secret',
+    ORRERY_CALENDAR__SEAL_KEY_FILE: '/run/secrets/cal_seal',
   };
 
   it('ignores per-module valkey vars when the URL is unset', () => {
     const cfg = parseRuntimeConfig(
-      { ...base, ORRERY_TASKS_VALKEY_USER: 'x', ORRERY_TASKS_VALKEY_PASSWORD: 'a' },
+      { ...base, ORRERY_TASKS__VALKEY_USER: 'x', ORRERY_TASKS__VALKEY_PASSWORD: 'a' },
       available,
     );
     expect(cfg.valkeyUrl).toBeUndefined();
@@ -332,11 +339,11 @@ describe('parseRuntimeConfig valkey', () => {
     });
     expect(problems).toEqual(
       expect.arrayContaining([
-        expect.stringContaining('ORRERY_TASKS_VALKEY_USER'),
-        expect.stringContaining('ORRERY_TASKS_VALKEY_PASSWORD_FILE or'),
-        expect.stringContaining('ORRERY_TASKS_SEAL_KEY_FILE'),
-        expect.stringContaining('ORRERY_CALENDAR_VALKEY_USER'),
-        expect.stringContaining('ORRERY_CALENDAR_SEAL_KEY_FILE'),
+        expect.stringContaining('ORRERY_TASKS__VALKEY_USER'),
+        expect.stringContaining('ORRERY_TASKS__VALKEY_PASSWORD_FILE or'),
+        expect.stringContaining('ORRERY_TASKS__SEAL_KEY_FILE'),
+        expect.stringContaining('ORRERY_CALENDAR__VALKEY_USER'),
+        expect.stringContaining('ORRERY_CALENDAR__SEAL_KEY_FILE'),
       ]),
     );
     expect(problems).toHaveLength(6);
@@ -345,10 +352,30 @@ describe('parseRuntimeConfig valkey', () => {
   it('rejects both password sources without echoing the password', () => {
     const problems = problemsFor({
       ...valkeyEnv,
-      ORRERY_TASKS_VALKEY_PASSWORD: 'leaky-password',
+      ORRERY_TASKS__VALKEY_PASSWORD: 'leaky-password',
     });
     expect(problems).toEqual([expect.stringContaining('mutually exclusive')]);
     expect(problems.join('\n')).not.toContain('leaky-password');
+  });
+});
+
+describe('envPrefix', () => {
+  it.each([
+    ['tasks', 'ORRERY_TASKS__'],
+    ['my-mod', 'ORRERY_MY_MOD__'],
+    ['a1-b2-c3', 'ORRERY_A1_B2_C3__'],
+  ])('%s -> %s', (name, prefix) => {
+    expect(envPrefix(name)).toBe(prefix);
+  });
+
+  it("keeps one module out of a longer-named module's variables", () => {
+    // Before the __ separator, module `a` with key `B_PORT` read `a-b`'s PORT.
+    expect(`${envPrefix('a')}B_PORT`).not.toBe(`${envPrefix('a-b')}PORT`);
+  });
+
+  it('keeps module variables apart from process-wide ones', () => {
+    // A module named `link` with key `CLIENT_ID` used to read ORRERY_LINK_CLIENT_ID.
+    expect(`${envPrefix('link')}CLIENT_ID`).toBe('ORRERY_LINK__CLIENT_ID');
   });
 });
 
@@ -357,8 +384,8 @@ describe('parseRuntimeConfig edge cases', () => {
     ...base,
     ORRERY_MODULES: 'tasks',
     ORRERY_VALKEY_URL: 'redis://valkey:6379',
-    ORRERY_TASKS_VALKEY_USER: 'tasks',
-    ORRERY_TASKS_SEAL_KEY_FILE: '/run/secrets/tasks_seal',
+    ORRERY_TASKS__VALKEY_USER: 'tasks',
+    ORRERY_TASKS__SEAL_KEY_FILE: '/run/secrets/tasks_seal',
   };
 
   it('treats a whitespace-only ORRERY_VALKEY_URL as unset', () => {
@@ -371,8 +398,8 @@ describe('parseRuntimeConfig edge cases', () => {
     const cfg = parseRuntimeConfig(
       {
         ...tasksValkey,
-        ORRERY_TASKS_VALKEY_PASSWORD_FILE: ' ',
-        ORRERY_TASKS_VALKEY_PASSWORD: 'pw-value',
+        ORRERY_TASKS__VALKEY_PASSWORD_FILE: ' ',
+        ORRERY_TASKS__VALKEY_PASSWORD: 'pw-value',
       },
       available,
     );
@@ -380,14 +407,17 @@ describe('parseRuntimeConfig edge cases', () => {
   });
 
   it('rejects a whitespace-only PASSWORD without echoing it', () => {
-    const p = problemsFor({ ...tasksValkey, ORRERY_TASKS_VALKEY_PASSWORD: '   ' }).join('\n');
-    expect(p).toMatch(/ORRERY_TASKS_VALKEY_PASSWORD must not be blank/);
+    const p = problemsFor({ ...tasksValkey, ORRERY_TASKS__VALKEY_PASSWORD: '   ' }).join('\n');
+    expect(p).toMatch(/ORRERY_TASKS__VALKEY_PASSWORD must not be blank/);
   });
 
-  it.each(['my_mod', 'Tasks', '1abc', '-x', 'a'.repeat(64)])('rejects module name %s', (name) => {
-    const p = problemsFor({ ...base, ORRERY_MODULES: name }).join('\n');
-    expect(p).toMatch(/ORRERY_MODULES: ".*" must match/);
-  });
+  it.each(['my_mod', 'Tasks', '1abc', '-x', 'a--b', 'a-', 'a'.repeat(64)])(
+    'rejects module name %s',
+    (name) => {
+      const p = problemsFor({ ...base, ORRERY_MODULES: name }).join('\n');
+      expect(p).toMatch(/ORRERY_MODULES: ".*" must match/);
+    },
+  );
 });
 
 describe('parseRuntimeConfig linking', () => {
@@ -431,5 +461,63 @@ describe('parseRuntimeConfig linking', () => {
       expect.stringContaining('ORRERY_LINK_TTL_MS must be an integer between 1 and 2147483647'),
       expect.stringContaining('ORRERY_LINK_FLOW_TTL_MS must be an integer between 1 and'),
     ]);
+  });
+});
+
+describe('unknownProcessEnvWarnings', () => {
+  it('warns about unknown process-wide variables, suggesting a close known one', () => {
+    expect(
+      unknownProcessEnvWarnings(
+        { ORRERY_MODULE: 'tasks', ORRERY_NOPE_NOPE: '1', ORRERY_MODULES: 'tasks', OTHER: 'x' },
+        ['tasks'],
+      ),
+    ).toEqual([
+      'ORRERY_MODULE is set but orrery does not read it (did you mean ORRERY_MODULES?)',
+      'ORRERY_NOPE_NOPE is set but orrery does not read it',
+    ]);
+  });
+
+  it('warns about variables of a module that is not in this image', () => {
+    expect(
+      unknownProcessEnvWarnings({ ORRERY_GAMMA__PORT: '1', ORRERY_TASKS__PORT: '2' }, ['tasks']),
+    ).toEqual(['ORRERY_GAMMA__PORT is set but there is no module GAMMA in this image']);
+  });
+
+  it('suggests the double-underscore form for pre-rename module variables', () => {
+    expect(
+      unknownProcessEnvWarnings(
+        { ORRERY_TASKS_VIKUNJA_URL: 'x', ORRERY_TASKS_PORT: '1', ORRERY_MODULES: 'tasks' },
+        ['tasks'],
+      ),
+    ).toEqual([
+      'ORRERY_TASKS_VIKUNJA_URL is set but orrery does not read it (did you mean ORRERY_TASKS__VIKUNJA_URL?)',
+      'ORRERY_TASKS_PORT is set but orrery does not read it (did you mean ORRERY_TASKS__PORT?)',
+    ]);
+  });
+
+  it('prefers the longest module prefix for pre-rename variables', () => {
+    expect(unknownProcessEnvWarnings({ ORRERY_A_B_PORT: '1' }, ['a', 'a-b'])).toEqual([
+      'ORRERY_A_B_PORT is set but orrery does not read it (did you mean ORRERY_A_B__PORT?)',
+    ]);
+  });
+
+  it('does not warn about available modules, selected or not', () => {
+    expect(
+      unknownProcessEnvWarnings({ ORRERY_TASKS__PORT: '1', ORRERY_MY_MOD__X: '2' }, [
+        'tasks',
+        'my-mod',
+      ]),
+    ).toEqual([]);
+  });
+
+  it('knows every ORRERY_ variable the kit sources read', () => {
+    const literal = /['"`](ORRERY_[A-Z0-9_]*[A-Z0-9])['"`]/g;
+    for (const file of ['config.ts', 'start.ts']) {
+      const src = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8');
+      for (const [, name] of src.matchAll(literal)) {
+        if (name === undefined || name.includes('__') || name.endsWith('_')) continue;
+        expect(PROCESS_ENV_VARS, `${file}: ${name}`).toContain(name);
+      }
+    }
   });
 });

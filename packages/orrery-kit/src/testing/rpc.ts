@@ -6,9 +6,33 @@ import {
 
 export const PROTOCOL_VERSION = '2026-07-28';
 
+/**
+ * Result of a tool call: either a tool result (success or tool-level error) or a JSON-RPC
+ * protocol error. Narrow on `kind`.
+ */
 export type ToolOutcome =
-  | { kind: 'result'; isError: boolean; text: string; structuredContent: unknown; raw: unknown }
-  | { kind: 'protocol-error'; code: number; message: string; raw: unknown };
+  | {
+      /** The server returned a tool result. */
+      kind: 'result';
+      /** True when the result carries `isError: true`, which is how a tool-level failure is reported to the model. */
+      isError: boolean;
+      /** All `text` content blocks concatenated. For an error result this is the message the model sees. Empty if there were none. */
+      text: string;
+      /** The result's `structuredContent`, or `undefined` if the tool returned none. */
+      structuredContent: unknown;
+      /** The full JSON-RPC response, for assertions on anything else. */
+      raw: unknown;
+    }
+  | {
+      /** The server answered with a JSON-RPC error instead of a result (unknown tool, invalid arguments, ...). */
+      kind: 'protocol-error';
+      /** JSON-RPC error code. */
+      code: number;
+      /** JSON-RPC error message. */
+      message: string;
+      /** The full JSON-RPC response. */
+      raw: unknown;
+    };
 
 export interface RpcResponse {
   result?: Record<string, unknown>;
