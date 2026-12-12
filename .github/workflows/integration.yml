@@ -1,0 +1,55 @@
+name: Integration
+
+# Runs only when code or the dev stack it drives changes (see paths).
+on:
+  push:
+    branches: [main]
+    paths:
+      - packages/orrery-kit/**
+      - modules/**
+      - apps/worker/**
+      - infra/dev/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
+      - tsconfig.json
+      - .nvmrc
+      - .github/workflows/integration.yml
+  pull_request:
+    paths:
+      - packages/orrery-kit/**
+      - modules/**
+      - apps/worker/**
+      - infra/dev/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
+      - tsconfig.json
+      - .nvmrc
+      - .github/workflows/integration.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    # Real Valkey 9.2 with the infra/dev config and ACLs (service containers can't mount repo
+    # files, so this drives the same compose stack developers use locally).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Workspace packages resolve to their dist/ through package exports (tests in modules/*
+      # import @mahasamuha/orrery-kit), so build before running the suites.
+      - run: pnpm build
+      - run: ./infra/dev/run-integration.sh
+        env:
+          ORRERY_IT_REQUIRED: '1'
