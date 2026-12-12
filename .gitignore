@@ -6,3 +6,5 @@ coverage/
 .env.*
 !.env.example
 secrets/
+infra/deploy/secrets/
+infra/deploy/.env

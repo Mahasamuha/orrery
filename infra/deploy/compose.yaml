@@ -1,0 +1,149 @@
+name: orrery
+
+# Orrery behind an existing Nginx Proxy Manager (NPM): Valkey + Traefik + one worker (module `tasks`).
+# NPM terminates TLS and forwards the wildcard host `*.mcp.<domain>` to Traefik over NPM's Docker network.
+# Run ./setup.sh first (creates ./secrets), then `docker compose up -d`, then ./routes.sh tasks.
+
+services:
+  valkey:
+    # valkey/valkey:9.2-alpine
+    image: valkey/valkey@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+    command: ['valkey-server', '/etc/valkey/valkey.conf']
+    restart: unless-stopped
+    security_opt: ['no-new-privileges:true']
+    volumes:
+      - ./valkey.conf:/etc/valkey/valkey.conf:ro
+      - ./secrets/users.acl:/etc/valkey/users.acl:ro
+      - valkey-data:/data
+    secrets:
+      - valkey_routing_password
+    healthcheck:
+      # The password reaches valkey-cli through REDISCLI_AUTH (read from the secret file inside the
+      # container), so it is never in argv. `routing` is the least-privileged user that can log in
+      # here (routers and health-check keys only).
+      test:
+        - CMD-SHELL
+        - 'REDISCLI_AUTH="$$(cat /run/secrets/valkey_routing_password)" valkey-cli --user routing --no-auth-warning ping | grep -q PONG'
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [orrery]
+
+  traefik:
+    # traefik:v3.8
+    image: traefik@sha256:dfa0119fead67882b18e8395ddd0087434c2a7a4bd09352c5bc363072d4075ba
+    restart: unless-stopped
+    security_opt: ['no-new-privileges:true']
+    read_only: true
+    cap_drop: [ALL]
+    # NET_BIND_SERVICE: bind :80. DAC_READ_SEARCH: root without it cannot read the 0600 secret file owned by the host user.
+    cap_add: [NET_BIND_SERVICE, DAC_READ_SEARCH]
+    # Static config sources are mutually exclusive (file, env, CLI) and the Redis provider cannot read
+    # its password from a file, so everything is CLI flags and the password is read from the secret
+    # at container start. `$$(cat ...)` is expanded by sh inside the container: `docker inspect` only
+    # shows the literal text, never the password.
+    command:
+      - sh
+      - -c
+      - >-
+        exec traefik
+        --global.checkNewVersion=false
+        --global.sendAnonymousUsage=false
+        --log.level=INFO
+        --accesslog=true
+        --entryPoints.web.address=:80
+        --entryPoints.web.forwardedHeaders.trustedIPs=$${NPM_TRUSTED_CIDR}
+        --entryPoints.traefik.address=:8082
+        --ping=true
+        --providers.providersThrottleDuration=2s
+        --providers.redis.endpoints=valkey:6379
+        --providers.redis.rootKey=traefik
+        --providers.redis.username=traefik
+        --providers.redis.password="$$(cat /run/secrets/valkey_traefik_password)"
+    environment:
+      # Only NPM may set X-Forwarded-*; anything else's forwarded headers are discarded.
+      NPM_TRUSTED_CIDR: ${NPM_TRUSTED_CIDR:?set NPM_TRUSTED_CIDR in .env (CIDR of the NPM network)}
+    secrets:
+      - valkey_traefik_password
+    healthcheck:
+      # /ping lives on the internal `traefik` entrypoint (:8082), never exposed through NPM.
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:8082/ping']
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    depends_on:
+      valkey: { condition: service_healthy }
+    # No `ports:`. Reachable only from NPM's network (alias avoids clashing with another `traefik` there).
+    networks:
+      orrery:
+      npm:
+        aliases: [orrery-traefik]
+
+  tasks:
+    image: ${ORRERY_IMAGE:-mahasamuha/orrery-worker:main}
+    restart: unless-stopped
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: [/tmp]
+    # Must exceed ORRERY_SHUTDOWN_TIMEOUT_MS (default 30000) or Docker SIGKILLs mid-shutdown.
+    stop_grace_period: 45s
+    # The image runs as uid 1000; the two secrets below must be readable by it (see setup.sh).
+    # Only listed variables are passed: .env is not forwarded wholesale. Bare names are passed through
+    # only when set in .env, so unset optional settings stay unset (an empty value would not).
+    environment:
+      ORRERY_MODULES: tasks
+      ORRERY_ASTERISM_ISSUER: ${ORRERY_ASTERISM_ISSUER:?set ORRERY_ASTERISM_ISSUER in .env}
+      ORRERY_LINK_CLIENT_ID: ${ORRERY_LINK_CLIENT_ID:?set ORRERY_LINK_CLIENT_ID in .env}
+      ORRERY_VALKEY_URL: redis://valkey:6379
+      # Workers register http://<advertise host>:<port>; the service name resolves on the orrery network.
+      ORRERY_ADVERTISE_HOST: tasks
+      ORRERY_TASKS__PORT: '8080'
+      ORRERY_TASKS__PUBLIC_URL: https://tasks.${ORRERY_DOMAIN:?set ORRERY_DOMAIN in .env}
+      ORRERY_TASKS__VALKEY_USER: mod-tasks
+      ORRERY_TASKS__VALKEY_PASSWORD_FILE: /run/secrets/valkey_tasks_password
+      ORRERY_TASKS__SEAL_KEY_FILE: /run/secrets/tasks_seal_key
+      ORRERY_TASKS__VIKUNJA_URL: ${TASKS_VIKUNJA_URL:?set TASKS_VIKUNJA_URL in .env}
+      ORRERY_TASKS__VIKUNJA_OIDC_PROVIDER: ${TASKS_VIKUNJA_OIDC_PROVIDER:?set TASKS_VIKUNJA_OIDC_PROVIDER in .env}
+      ORRERY_WORKER_ID:
+      ORRERY_LOG_LEVEL:
+      ORRERY_TASKS__TOKEN_TTL_DAYS:
+      ORRERY_TASKS__IDENTITY_CLAIM:
+      ORRERY_TASKS__IDENTITY_LINK_KEY:
+    secrets:
+      - valkey_tasks_password
+      - tasks_seal_key
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8080/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 15s
+    depends_on:
+      valkey: { condition: service_healthy }
+    # Needs egress to Asterism (JWKS, token), Vikunja and the OIDC provider, hence a non-internal network.
+    networks: [orrery]
+
+networks:
+  orrery:
+    driver: bridge
+  npm:
+    external: true
+    name: ${NPM_NETWORK:?set NPM_NETWORK in .env (name of NPM's Docker network)}
+
+secrets:
+  valkey_traefik_password:
+    file: ./secrets/valkey_traefik.password
+  valkey_routing_password:
+    file: ./secrets/valkey_routing.password
+  valkey_tasks_password:
+    file: ./secrets/valkey_tasks.password
+  tasks_seal_key:
+    file: ./secrets/tasks.seal.key
+
+volumes:
+  valkey-data:
