@@ -1,0 +1,13 @@
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+.git
+.github
+.env*
+*.key
+**/secrets
+coverage
+infra
+apps/docs
+apps/admin
+apps/edge
