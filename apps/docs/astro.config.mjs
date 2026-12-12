@@ -14,6 +14,7 @@ export default defineConfig({
       title: 'Orrery SDK',
       description: 'Writing Orrery modules with @mahasamuha/orrery-kit',
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/Mahasamuha/orrery' }],
+      customCss: ['./src/styles/custom.css'],
       plugins: [
         // Fails the build on broken internal links and anchors.
         starlightLinksValidator(),
