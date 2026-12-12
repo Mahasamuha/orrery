@@ -1,0 +1,6 @@
+/* Starlight caps the content column at 45rem, which squeezes wide tables and signatures in the
+   guide and the API reference. Let it use most of a wide screen; smaller screens are unaffected
+   because the column never exceeds the space between the sidebars. */
+:root {
+  --sl-content-width: 80rem;
+}
