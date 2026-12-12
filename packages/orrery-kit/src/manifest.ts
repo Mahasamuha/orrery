@@ -191,6 +191,10 @@ function validateModule(mod: OrreryModule, label: string, problems: string[]): S
     if (!SCOPE_NAME.test(name)) {
       problems.push(`${label}: scope "${name}" must match ${String(SCOPE_NAME)}`);
     }
+    if (name === 'offline_access' || name === 'openid') {
+      // Asterism reserves both; the kit lists offline_access in the metadata itself.
+      problems.push(`${label}: scope "${name}" is reserved by Asterism and cannot be declared`);
+    }
     if (declared.has(name)) {
       problems.push(`${label}: scope "${name}" is declared more than once`);
     }

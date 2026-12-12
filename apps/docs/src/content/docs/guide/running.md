@@ -98,7 +98,7 @@ Each module server listens on its own port:
 - `<MCP_PATH>` (default `/mcp`): MCP over stateless HTTP. A bearer token is required, and `Host` and `Origin` must match the public hostname. The Origin check is hostname-only (fastmcp), so an Origin on a different port of the same host passes it; the bearer token is still required.
 - `/health`: liveness probe, no auth.
 - `/link`, `/link/start`, `/link/callback/identity`, `/link/callback/backend`: account linking, see [Linking accounts](/orrery/guide/linking/). Only `GET /link` answers `501` when linking is not configured (no Valkey and no test store, or no `ORRERY_LINK_CLIENT_ID`); the other `/link` paths return `404` then.
-- RFC 9728 protected-resource metadata: served by fastmcp's auth provider (names in `scopes_supported`). The edge app serves the public metadata.
+- RFC 9728 protected-resource metadata: served by fastmcp's auth provider (module scope names in `scopes_supported`, followed by `offline_access` so clients that request exactly the listed scopes get a refresh token from Asterism). The edge app serves the public metadata.
 
 ## Startup order
 

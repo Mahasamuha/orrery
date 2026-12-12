@@ -29,7 +29,9 @@ apps/admin/         deployable: admin UI
 apps/docs/          SDK docs site (Astro Starlight + TypeDoc API reference), published to GitHub Pages
 packages/orrery-kit @mahasamuha/orrery-kit (+ /testing subpath); private for now, to be published later
 modules/<name>/     library only: exports one defineModule manifest; no process/entrypoint code
+infra/deploy/       production compose stack (Valkey, Traefik, worker) behind Nginx Proxy Manager; setup.sh, routes.sh
 infra/dev/          dev Valkey + Traefik + Vikunja stack and run-integration.sh (Valkey and Vikunja integration suites)
+Dockerfile          builds the worker image (`mahasamuha/orrery-worker`); .github/workflows/image.yml publishes it
 ```
 
 - Modules depend on `orrery-kit` only, never on each other or on `apps/*`.

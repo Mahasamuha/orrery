@@ -24,7 +24,7 @@ A module is one backend integration. It consists of a class extending [`OrreryMo
 
 - `name` must match `/^(?=.{1,63}$)[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/`: lowercase letters and digits, starting with a letter, words joined by single `-` (no `--`, no trailing `-`), at most 63 characters. It becomes a Valkey key segment and a routing service name, which is why the rule is strict.
 - Environment variables derive from it: `ORRERY_`, the name uppercased with `-` replaced by `_`, then `__`. Module `my-mod` reads `ORRERY_MY_MOD__PORT`. See [Running a worker](/orrery/guide/running/#environment).
-- Scope names must match `/^[a-z][a-z0-9_.:-]*$/`, be unique within the module, and carry a non-empty `description`. The convention is `<module>.<verb>`, such as `tasks.read`. Names are published as `scopes_supported` in the module's resource metadata.
+- Scope names must match `/^[a-z][a-z0-9_.:-]*$/`, be unique within the module, and carry a non-empty `description`. The convention is `<module>.<verb>`, such as `tasks.read`. Names are published as `scopes_supported` in the module's resource metadata, followed by `offline_access`, which the kit adds itself.
 
 ### The backend client
 

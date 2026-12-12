@@ -139,6 +139,18 @@ describe('loadManifest', () => {
       /scope "Tasks Read" must match/,
     ],
     [
+      'reserved scope offline_access',
+      moduleWith({ scopes: [{ name: 'offline_access', description: 'a' }] }),
+      [ListTasks],
+      /scope "offline_access" is reserved by Asterism/,
+    ],
+    [
+      'reserved scope openid',
+      moduleWith({ scopes: [{ name: 'openid', description: 'a' }] }),
+      [ListTasks],
+      /scope "openid" is reserved by Asterism/,
+    ],
+    [
       'empty scope description',
       moduleWith({ scopes: [{ name: 'tasks.read', description: '' }] }),
       [ListTasks],
