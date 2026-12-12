@@ -26,6 +26,7 @@ pnpm workspace:
 apps/worker/        deployable: startOrrery({ available: [...] }); one image, ORRERY_MODULES selects
 apps/edge/          deployable: orrery-edge (ForwardAuth pre-check, RFC 9728 metadata, 503 target)
 apps/admin/         deployable: admin UI
+apps/docs/          SDK docs site (Astro Starlight + TypeDoc API reference), published to GitHub Pages
 packages/orrery-kit @mahasamuha/orrery-kit (+ /testing subpath); private for now, to be published later
 modules/<name>/     library only: exports one defineModule manifest; no process/entrypoint code
 infra/dev/          dev Valkey + Traefik + Vikunja stack and run-integration.sh (Valkey and Vikunja integration suites)
@@ -41,6 +42,7 @@ infra/dev/          dev Valkey + Traefik + Vikunja stack and run-integration.sh 
 - TypeScript stays on 6.x (`^6.0.0`, same as asterism-proxy and constellation-mcp): TS 7 (native) isn't supported by typescript-eslint yet.
 - Errors: throw; handle at the boundary. In `orrery-kit` follow sdk.md's error model exactly: always chain `cause`, log the full chain, never let internals reach the model.
 - Tests: vitest, unit tests with mocks. Tests live next to source as `*.test.ts`.
+- Docs: usage docs live in `apps/docs` (how to use what's built); design rationale stays in the notes share. The API reference is generated from JSDoc, so document public API in the code.
 - Secrets: never hardcoded. Env vars locally (`.env` is gitignored), Docker secrets in deployment.
 - Git: conventional commits (`feat:`, `fix:`, `chore:`). Don't push without asking.
 
@@ -52,6 +54,7 @@ pnpm typecheck      # tsc -b over project references; emits dist/
 pnpm lint           # ESLint (typescript-eslint strict, type-checked)
 pnpm format         # Prettier write; format:check in CI
 pnpm test           # vitest, all workspace projects
+pnpm docs           # docs site dev server (apps/docs); pnpm docs:build fails on broken links
 ```
 
 Integration suites (Docker, real Valkey and Vikunja): `./infra/dev/run-integration.sh`; CI job `integration`.

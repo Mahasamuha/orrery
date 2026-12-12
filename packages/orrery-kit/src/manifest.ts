@@ -4,11 +4,17 @@ import type { OrreryTool } from './tool.js';
 import { MAX_TIMER_MS } from './limits.js';
 import { MODULE_NAME_RE } from './names.js';
 
+/**
+ * What a module package exports (via {@link defineModule}): the module class and its tool
+ * classes. The kit instantiates and validates them at startup ({@link loadManifest}).
+ * `B` is the backend client type shared by the module and its tools.
+ */
 export interface ModuleManifest<B = unknown> {
   readonly module: new () => OrreryModule<B>;
   readonly tools: readonly (new () => OrreryTool<StandardSchemaV1, B>)[];
 }
 
+/** A validated manifest: one module instance and its tool instances. */
 export interface LoadedModule<B = unknown> {
   readonly module: OrreryModule<B>;
   readonly tools: readonly OrreryTool<StandardSchemaV1, B>[];
@@ -36,7 +42,7 @@ export class ManifestError extends Error {
 }
 
 const SCOPE_NAME = /^[a-z][a-z0-9_.:-]*$/;
-/** setTimeout clamps delays above 2^31-1 ms to 1 ms. */
+/** MCP tool name: 1-128 of letters, digits, `_`, `.` and `-`. */
 const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
 
 function isNonEmptyString(v: unknown): v is string {

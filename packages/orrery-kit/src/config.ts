@@ -15,7 +15,8 @@ export class ConfigError extends Error {
   }
 }
 
-type Env = Readonly<Record<string, string | undefined>>;
+/** An environment to read configuration from (`process.env` by default). */
+export type Env = Readonly<Record<string, string | undefined>>;
 
 export const DEFAULT_SHUTDOWN_DRAIN_MS = 3000;
 export const DEFAULT_SHUTDOWN_TIMEOUT_MS = 30000;

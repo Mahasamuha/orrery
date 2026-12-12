@@ -1,6 +1,9 @@
 /**
  * @mahasamuha/orrery-kit — module SDK for Orrery.
  * Design: Constellation notes share, orrery/plans/sdk.md. Test harness: `@mahasamuha/orrery-kit/testing`.
+ *
+ * @packageDocumentation
+ * @module @mahasamuha/orrery-kit
  */
 export * from './errors/index.js';
 export { OrreryModule } from './module.js';
@@ -18,16 +21,26 @@ export {
 } from './auth/asterism.js';
 export type { AsterismAuthOptions } from './auth/asterism.js';
 export { ConfigError, parseRuntimeConfig } from './config.js';
+export type { Env } from './config.js';
 export { createModuleSettings } from './settings.js';
 export type { ModuleSettingsResult } from './settings.js';
 export { createLogger } from './logging.js';
 export type * from './types.js';
-export type { KvClient, KvConnectionOptions } from './valkey/kv.js';
+export type { KvClient, KvConnectionOptions, KvSetOptions } from './valkey/kv.js';
 export { connectKv } from './valkey/node-redis-client.js';
+export type {
+  ConnectKvDeps,
+  RedisLike,
+  RedisLikeOptions,
+  RedisLikeSetOptions,
+} from './valkey/node-redis-client.js';
 export { ValkeyWorkerRegistry, workerServerKey } from './valkey/worker-registry.js';
 export { SealedCredentialStore, credentialKey } from './valkey/credential-store.js';
+export type { SealedCredentialStoreOptions } from './valkey/credential-store.js';
 export { DEFAULT_LINK_FLOW_TTL_MS, DEFAULT_LINK_TTL_MS } from './limits.js';
+export { DEFAULT_TOOL_TIMEOUT_MS } from './boundary.js';
 export { ValkeyLinkIssuer, ValkeyLinkStore } from './valkey/link-store.js';
+export type { ValkeyLinkIssuerOptions, ValkeyLinkStoreOptions } from './valkey/link-store.js';
 export { createAsterismClient } from './link/asterism-client.js';
 export type {
   AsterismClient,
@@ -46,3 +59,4 @@ export {
   publicKeyFingerprint,
 } from './crypto/keys.js';
 export type { SealKeyPair } from './crypto/types.js';
+export type { LoadKeyOptions } from './crypto/keys.js';
