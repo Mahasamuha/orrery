@@ -302,7 +302,7 @@ describe('routes', () => {
     const meta = JSON.parse(res.body) as Record<string, unknown>;
     expect(meta['resource']).toBe(`${PUBLIC_ORIGIN}/mcp`);
     expect(meta['authorization_servers']).toEqual(['https://asterism.test']);
-    expect(meta['scopes_supported']).toEqual(['fake.read', 'fake.write']);
+    expect(meta['scopes_supported']).toEqual(['fake.read', 'fake.write', 'offline_access']);
   });
 
   it('GET /health answers 200 for the public Host', async () => {

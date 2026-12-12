@@ -117,8 +117,21 @@ describe('createAsterismAuth', () => {
     });
     expect(auth.protectedResource.authorizationServers).toContain(base.issuer);
     expect(auth.protectedResource.baseUrl.origin).toBe('https://tasks.example.com');
-    expect(auth.protectedResource.scopesSupported).toEqual(['tasks.read', 'tasks.write']);
+    expect(auth.protectedResource.scopesSupported).toEqual([
+      'tasks.read',
+      'tasks.write',
+      'offline_access',
+    ]);
     expect(auth.protectedResource.resourceName).toBe('Tasks');
+  });
+
+  it('lists offline_access once, last, even if the caller supplies it', () => {
+    const auth = createAsterismAuth({
+      ...base,
+      scopesSupported: ['offline_access', 'tasks.read'],
+      verifier: fakeVerifier(() => Promise.resolve(makePrincipal())),
+    });
+    expect(auth.protectedResource.scopesSupported).toEqual(['tasks.read', 'offline_access']);
   });
 
   it('works without resourceName', () => {

@@ -41,6 +41,9 @@ export function createAsterismTokenVerifier(verifier: Verifier): TokenVerifier {
   };
 }
 
+/** Scope that makes Asterism issue a refresh token; listed in every resource's metadata. */
+const OFFLINE_ACCESS = 'offline_access';
+
 /** Options for {@link createAsterismAuth}. */
 export interface AsterismAuthOptions {
   /** Asterism issuer URL; tokens must come from it and it is advertised as the authorization server. */
@@ -49,7 +52,13 @@ export interface AsterismAuthOptions {
   audience: string;
   /** Public base URL clients use (no MCP path). */
   publicUrl: string;
-  /** Scope names published as `scopes_supported` in the resource metadata. */
+  /**
+   * Module scope names published as `scopes_supported` in the resource metadata and the
+   * `WWW-Authenticate` challenge. `offline_access` is always appended (any caller-supplied copy is
+   * moved to the end): Asterism issues a refresh token only when the client asks for it, and
+   * clients such as Claude.ai request exactly the listed scopes. It is advertisement only; tokens
+   * without it are accepted and tools enforce their own `requiredScopes`.
+   */
   scopesSupported: readonly string[];
   /** Human-readable resource name published in the resource metadata. */
   resourceName?: string;
@@ -69,7 +78,7 @@ export function createAsterismAuth(opts: AsterismAuthOptions): RemoteAuthProvide
     verifier,
     authorizationServers: [opts.issuer],
     baseUrl: opts.publicUrl,
-    scopesSupported: [...opts.scopesSupported],
+    scopesSupported: [...opts.scopesSupported.filter((s) => s !== OFFLINE_ACCESS), OFFLINE_ACCESS],
     ...(opts.resourceName !== undefined ? { resourceName: opts.resourceName } : {}),
   });
 }
