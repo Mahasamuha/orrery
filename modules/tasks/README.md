@@ -18,7 +18,7 @@ Environment variables read by the module (the kit owns the generic `ORRERY_TASKS
 | `ORRERY_TASKS__VIKUNJA_ALLOW_HTTP`    | no       | unset   | Exactly `true` permits a plain-http, non-loopback URL (e.g. `http://vikunja:3456` on an internal Docker network). Any other value is a config error. |
 | `ORRERY_TASKS__TOKEN_TTL_DAYS`        | no       | `90`    | Lifetime of the minted API token, integer 1-365. After expiry the user is asked to link again.                                                       |
 | `ORRERY_TASKS__IDENTITY_CLAIM`        | no       | unset   | Asterism identity-token claim holding the user's stable id. Set together with `IDENTITY_LINK_KEY`.                                                   |
-| `ORRERY_TASKS__IDENTITY_LINK_KEY`     | no       | unset   | Key under the Vikunja user's `extra_settings_links`. Set together with `IDENTITY_CLAIM`.                                                             |
+| `ORRERY_TASKS__IDENTITY_LINK_KEY`     | no       | unset   | Key under the Vikunja user's `extra_settings_links`, e.g. `orrery`. Not `uid`, which is the fixed URL parameter. Set together with `IDENTITY_CLAIM`. |
 
 Invalid settings are all reported in one config error; values are never echoed. Declared as a per-key zod spec plus two rules (`tasksSettings` and `settingsRules` in `src/module.ts`). A mistyped `ORRERY_TASKS__*` variable produces a startup warning with a suggestion.
 

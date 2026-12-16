@@ -12,7 +12,9 @@ its Docker network. Vikunja and Asterism are reached by their public URLs.
 
 Full guide: https://mahasamuha.github.io/orrery/guide/deploying/
 
-Quick start:
+Quick start. First do the guide's OIDC provider setup and create the "Orrery link" client in
+Asterism, because `.env` needs Vikunja's provider key and the link client's id. Approve the
+resource server in Asterism last, once the module is reachable.
 
 ```sh
 cp .env.example .env     # edit: domain, NPM network and CIDR, issuer, Vikunja
