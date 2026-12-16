@@ -24,7 +24,7 @@ There is no `orrery-edge` or admin UI yet. In practice:
 You need:
 
 - A wildcard DNS record, `*.mcp.example.com`, pointing at the host's NPM. The examples below use `mcp.example.com` as `ORRERY_DOMAIN`, so the tasks module is `https://tasks.mcp.example.com`.
-- A wildcard TLS certificate for `*.mcp.example.com` in NPM. A wildcard needs a DNS challenge, so use a DNS provider NPM supports. Set Propagation Seconds to 60-120: with an empty field the DNS plugin's own default applies (600 seconds for some), the admin UI times out first with a JSON parse error, and certbot keeps waiting in the background. Refresh the certificate list before retrying.
+- A wildcard TLS certificate for `*.mcp.example.com` in NPM. Let's Encrypt issues wildcards only through a DNS challenge, so NPM needs an API key for your DNS provider.
 - Asterism running and reachable by a public https URL, with its upstream OIDC provider working (see [Asterism's upstream provider](#asterisms-upstream-provider)).
 - Vikunja running and reachable by a public https URL, with OIDC login enabled (see [Vikunja's OIDC provider](#vikunjas-oidc-provider)).
 - Docker with the compose plugin on the host, and a shell on it.
