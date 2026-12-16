@@ -17,17 +17,24 @@ There is no `orrery-edge` or admin UI yet. In practice:
 
 - With zero workers registered, Traefik answers a plain `503` for the host.
 - Routes are not managed by anything automatic: `routes.sh` writes the routing keys into Valkey.
-- Workers publish their scope names without descriptions, so you set the descriptions in Asterism yourself (see [Asterism](#asterism)).
+- Workers publish their scope names without descriptions, so you set the descriptions in Asterism yourself (see [Approve the resource server](#approve-the-resource-server-in-asterism)).
 
 ## Before you start
 
 You need:
 
 - A wildcard DNS record, `*.mcp.example.com`, pointing at the host's NPM. The examples below use `mcp.example.com` as `ORRERY_DOMAIN`, so the tasks module is `https://tasks.mcp.example.com`.
-- A wildcard TLS certificate for `*.mcp.example.com` in NPM. A wildcard needs a DNS challenge, so use a DNS provider NPM supports.
+- A wildcard TLS certificate for `*.mcp.example.com` in NPM. Let's Encrypt issues wildcards only through a DNS challenge, so NPM needs an API key for your DNS provider.
 - Asterism running and reachable by a public https URL, with its upstream OIDC provider working (see [Asterism's upstream provider](#asterisms-upstream-provider)).
 - Vikunja running and reachable by a public https URL, with OIDC login enabled (see [Vikunja's OIDC provider](#vikunjas-oidc-provider)).
 - Docker with the compose plugin on the host, and a shell on it.
+
+Two redirect URIs on other systems must be registered before anyone can link. Both are covered below, but they are the steps most often missed:
+
+| Where                                                    | Redirect URI                                           | Section                                                       |
+| -------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------- |
+| Vikunja's OIDC provider (e.g. the Authentik application) | `https://tasks.<ORRERY_DOMAIN>/link/callback/backend`  | [Vikunja's OIDC provider](#vikunjas-oidc-provider)            |
+| Asterism's "Orrery link" client                          | `https://tasks.<ORRERY_DOMAIN>/link/callback/identity` | [Create the link client](#create-the-link-client-in-asterism) |
 
 The instructions mark Authentik specifics as **In Authentik**. Anything not marked applies to any OIDC provider.
 
@@ -46,6 +53,98 @@ A pre-release tag such as `v1.2.3-rc.1` publishes only the full version. The `im
 
 To build it yourself, run `docker build -t orrery-worker .` from the repository root and set `ORRERY_IMAGE=orrery-worker` in `.env`. The image runs as uid 1000.
 
+## OIDC provider setup
+
+Three separate OIDC relationships are involved. Mixing them up is the commonest mistake.
+
+| Relationship       | Who logs in                | Provider                       |
+| ------------------ | -------------------------- | ------------------------------ |
+| Asterism's login   | The user, at Asterism      | Asterism's upstream provider   |
+| Vikunja's login    | The user, at Vikunja       | Vikunja's OIDC provider        |
+| Orrery's link flow | The user, at both, in turn | Asterism first, then Vikunja's |
+
+In many installs Asterism's and Vikunja's providers are two Authentik applications in one Authentik, which is fine.
+
+This comes before configuring Orrery: none of it needs Orrery running, and it produces values `.env` needs (the Vikunja provider key and, with the identity binding, the claim name and link key).
+
+### Asterism's upstream provider
+
+This already exists if Asterism works. Orrery adds two requirements, both from the upstream OIDC provider section of [Asterism's deployment notes](https://github.com/Mahasamuha/asterism-proxy/blob/main/docs/deployment.md):
+
+- The provider must issue refresh tokens to Asterism. Asterism asks for `offline_access` and redeems the provider's refresh token whenever a client refreshes. Without that, every refresh fails and users are asked to sign in again constantly.
+- If you use the [identity binding](#optional-identity-binding), the provider must emit one extra claim holding a stable user id.
+
+**In Authentik:** on the OAuth2/OpenID provider Asterism uses, allow the `refresh_token` grant (under Advanced protocol settings, or in the authorization flow setup, depending on the version) and add the `offline_access` scope mapping to Selected Scopes.
+
+### Vikunja's OIDC provider
+
+Orrery sends the user to Vikunja's own OIDC provider to log in, and Vikunja then returns the browser to Orrery with a code. Orrery hands that code to Vikunja, which does the exchange and returns a session. So Orrery never needs the provider's client secret, and the client can stay confidential in the provider.
+
+1. **Add Orrery's callback to Vikunja's provider.** This is the provider Vikunja itself logs in with, not Asterism's. Add `https://tasks.<ORRERY_DOMAIN>/link/callback/backend` to its allowed redirect URIs, keeping Vikunja's own. Matching is exact: scheme, host, path, no trailing slash. Without it, the provider refuses the Vikunja step of every link with an invalid redirect URI error. **In Authentik:** Applications, Providers, the provider Vikunja uses, Redirect URIs: add it with matching mode "Strict".
+2. Find the provider key. It is the key under `auth.openid.providers` in Vikunja's config, and Vikunja lists it in its public info endpoint:
+
+   ```sh
+   curl -s https://vikunja.example.com/api/v1/info | jq '.auth.openid_connect.providers'
+   ```
+
+   Use the `key` of the entry (for example `authentik`) as `TASKS_VIKUNJA_OIDC_PROVIDER`. A worker with a key Vikunja does not list fails at link time with "Vikunja has no OpenID provider with key ...".
+
+3. Vikunja users with TOTP two-factor enabled cannot link: Vikunja asks for a passcode that Orrery's flow cannot supply. They must turn TOTP off in Vikunja (the provider's own second factor still applies).
+
+### Optional: identity binding
+
+Without this, the link relies on the user being signed in to the same account at the provider in both steps. With it, Orrery checks that the Vikunja account that logged in belongs to the same person as the Asterism user, and aborts the link on a mismatch. Both sides must carry one stable id, `request.user.uid` in the Authentik examples. The examples are for Authentik; other providers may not fully support this method, in particular building the nested `extra_settings_links` claim Vikunja needs. Without the binding, linking still works. Decide two names now, because `.env` and Asterism need them later:
+
+| Name                                           | Example      | Used in                                                                                                           |
+| ---------------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------- |
+| Link key: the key under `extra_settings_links` | `orrery`     | `ORRERY_TASKS__IDENTITY_LINK_KEY` in [Configure](#configure)                                                      |
+| Claim name: the claim Asterism releases        | `orrery_uid` | `ORRERY_TASKS__IDENTITY_CLAIM`, and `--release-claims` when [approving](#approve-the-resource-server-in-asterism) |
+
+**Scopes.** Authentik runs a scope mapping only when the client requests that mapping's scope, so each mapping's scope name matters:
+
+- Asterism requests exactly `openid email profile offline_access`, with no setting to add more. A mapping on Asterism's provider under its own scope name (say `orrery`) never runs, and every link fails with `claim_missing`. Give it one of those four scope names; `profile` works, and Authentik merges it with the built-in profile mapping.
+- Vikunja requests the `scope` in its provider config (`auth.openid.providers.<key>.scope`, default `openid email profile`), and Orrery's link step requests the same. If Vikunja's mapping uses its own scope name, add that scope to Vikunja's `scope` setting and restart Vikunja.
+- Asterism stores only the claims in the ID token. **In Authentik:** keep "Include claims in id_token" on for Asterism's provider.
+
+1. A property mapping on **Vikunja's** provider that sets `extra_settings_links`. Vikunja copies this claim onto the user at every OIDC login and returns it read-only. **In Authentik:** create a Scope Mapping (name it `vikunja-orrery-uid`) with an expression like this, and add it to the Vikunja provider's Selected Scopes:
+
+   ```python
+   return {
+       "extra_settings_links": {
+           "orrery": {
+               "text": "Orrery",
+               "url": f"https://authentik.example.com/if/user/?uid={request.user.uid}",
+           }
+       }
+   }
+   ```
+
+   The key (`orrery`) is the link key: `ORRERY_TASKS__IDENTITY_LINK_KEY=orrery`, **not** `uid`. `uid` is the fixed name of the URL query parameter that carries the id; it must be in the query, not the fragment. Orrery never fetches the URL; Vikunja shows it as a link in the user's settings menu, so point it somewhere useful, such as the user's Authentik page.
+
+2. A claim on **Asterism's** provider carrying the same id. **In Authentik:** a Scope Mapping returning `{"orrery_uid": request.user.uid}`, with a scope name Asterism requests (see Scopes above), added to the provider Asterism uses. The claim name (`orrery_uid`) is `ORRERY_TASKS__IDENTITY_CLAIM`. If your provider names the claim differently, Asterism's `OIDC_CLAIM_MAP` maps it.
+
+   Asterism refreshes a user's stored claims only when they sign in through the provider. Anyone already signed in to Asterism must sign out and back in once before the claim exists for them.
+
+3. Asterism releasing the claim to Orrery's tokens. That happens when you [approve the resource server](#approve-the-resource-server-in-asterism), which needs Orrery running, so it comes later.
+
+To check it after the first link: Vikunja's settings menu shows a link named "Orrery", and the worker log names the failing part of the check:
+
+| Reason in the `tasks` log | Meaning                                                                                                                                              |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `claim_missing`           | Asterism's token lacks the claim: the mapping's scope is not requested, the claim is not released, or the user has not signed in to Asterism since.  |
+| `link_missing`            | Vikunja's user has no `extra_settings_links[<link key>].url` with a `uid` parameter: wrong link key, scope not requested, or the id in the fragment. |
+| `mismatch`                | Both are present but differ: the two mappings emit different ids.                                                                                    |
+
+## Create the link client in Asterism
+
+The link flow signs the user in at Asterism with a registered client, "Orrery link". Its client id goes into `.env`, so create it now; it does not need Orrery running. In Asterism's admin UI (`/admin`, registered clients):
+
+1. Add a client named "Orrery link": public, PKCE (no secret).
+2. Redirect URI: `https://tasks.<ORRERY_DOMAIN>/link/callback/identity`. Add one per module; it must match exactly. (Once running, the worker also logs the exact URI at startup.)
+3. Note the `static_...` client id it issues. It is `ORRERY_LINK_CLIENT_ID` in the next step.
+
+Changes in the admin UI need a recent re-authentication, which Asterism prompts for.
+
 ## Configure
 
 Copy the example and edit it. Compose reads `.env` from `infra/deploy/`; `setup.sh` and `routes.sh` read it too.
@@ -55,26 +154,6 @@ cd infra/deploy
 cp .env.example .env
 ```
 
-`.env` holds no secrets. Only the variables listed below reach the worker; compose does not forward the file wholesale.
-
-| Variable                          | Required | Notes                                                                                                                                                                                                |
-| --------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ORRERY_DOMAIN`                   | yes      | Base domain. The tasks module is served at `https://tasks.<ORRERY_DOMAIN>`, which is also its `PUBLIC_URL` and token audience (`https://tasks.<ORRERY_DOMAIN>/mcp`).                                 |
-| `NPM_NETWORK`                     | yes      | Name of NPM's Docker network. Traefik joins it with the alias `orrery-traefik`.                                                                                                                      |
-| `NPM_TRUSTED_CIDR`                | yes      | CIDR of that network. Only sources in it may set `X-Forwarded-*` headers on Traefik.                                                                                                                 |
-| `ORRERY_IMAGE`                    | no       | Worker image. Default `mahasamuha/orrery-worker:main`.                                                                                                                                               |
-| `ORRERY_ASTERISM_ISSUER`          | yes      | Asterism's public issuer URL, https, a bare origin.                                                                                                                                                  |
-| `ORRERY_LINK_CLIENT_ID`           | yes      | Client id of the "Orrery link" client you register in Asterism. Create it before starting the stack (see [Create the link client](#create-the-link-client)); that step does not need Orrery running. |
-| `TASKS_VIKUNJA_URL`               | yes      | Vikunja's public URL, https.                                                                                                                                                                         |
-| `TASKS_VIKUNJA_OIDC_PROVIDER`     | yes      | Key of Vikunja's own OIDC provider (see [Vikunja's OIDC provider](#vikunjas-oidc-provider)). It is Vikunja's login provider, not Asterism.                                                           |
-| `ORRERY_LOG_LEVEL`                | no       | `debug`, `info` (default), `warn` or `error`.                                                                                                                                                        |
-| `ORRERY_WORKER_ID`                | no       | `[A-Za-z0-9._-]{1,128}`. Default is generated on every start.                                                                                                                                        |
-| `ORRERY_TASKS__TOKEN_TTL_DAYS`    | no       | Lifetime of the Vikunja API tokens Orrery mints, 1-365, default 90.                                                                                                                                  |
-| `ORRERY_TASKS__IDENTITY_CLAIM`    | no       | Asterism claim carrying the user's stable id. Set together with the next one. See [Optional: identity binding](#optional-identity-binding).                                                          |
-| `ORRERY_TASKS__IDENTITY_LINK_KEY` | no       | Key under the Vikunja user's `extra_settings_links`. Set together with the previous one.                                                                                                             |
-
-The commented-out optional variables in `.env.example` are left unset on purpose: an empty value is not the same as unset.
-
 ### Find the NPM network and CIDR
 
 ```sh
@@ -83,6 +162,26 @@ docker network inspect <network name> --format '{{range .IPAM.Config}}{{.Subnet}
 ```
 
 Pick the network NPM's container is attached to (`docker inspect <npm container>` lists them). Use its name as `NPM_NETWORK` and its IPv4 subnet as `NPM_TRUSTED_CIDR`. If NPM is on several networks, use the one that will carry the traffic to Traefik.
+
+`.env` holds no secrets. Only the variables listed below reach the worker; compose does not forward the file wholesale.
+
+| Variable                          | Required | Notes                                                                                                                                                                |
+| --------------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ORRERY_DOMAIN`                   | yes      | Base domain. The tasks module is served at `https://tasks.<ORRERY_DOMAIN>`, which is also its `PUBLIC_URL` and token audience (`https://tasks.<ORRERY_DOMAIN>/mcp`). |
+| `NPM_NETWORK`                     | yes      | Name of NPM's Docker network. Traefik joins it with the alias `orrery-traefik`.                                                                                      |
+| `NPM_TRUSTED_CIDR`                | yes      | CIDR of that network. Only sources in it may set `X-Forwarded-*` headers on Traefik.                                                                                 |
+| `ORRERY_IMAGE`                    | no       | Worker image. Default `mahasamuha/orrery-worker:main`.                                                                                                               |
+| `ORRERY_ASTERISM_ISSUER`          | yes      | Asterism's public issuer URL, https, a bare origin.                                                                                                                  |
+| `ORRERY_LINK_CLIENT_ID`           | yes      | The `static_...` id from [Create the link client](#create-the-link-client-in-asterism).                                                                              |
+| `TASKS_VIKUNJA_URL`               | yes      | Vikunja's public URL, https.                                                                                                                                         |
+| `TASKS_VIKUNJA_OIDC_PROVIDER`     | yes      | The provider key from [Vikunja's OIDC provider](#vikunjas-oidc-provider), step 2. It is Vikunja's login provider, not Asterism.                                      |
+| `ORRERY_LOG_LEVEL`                | no       | `debug`, `info` (default), `warn` or `error`.                                                                                                                        |
+| `ORRERY_WORKER_ID`                | no       | `[A-Za-z0-9._-]{1,128}`. Default is generated on every start.                                                                                                        |
+| `ORRERY_TASKS__TOKEN_TTL_DAYS`    | no       | Lifetime of the Vikunja API tokens Orrery mints, 1-365, default 90.                                                                                                  |
+| `ORRERY_TASKS__IDENTITY_CLAIM`    | no       | The claim name from [Optional: identity binding](#optional-identity-binding). Set together with the next one, or neither.                                            |
+| `ORRERY_TASKS__IDENTITY_LINK_KEY` | no       | The link key from the same section, e.g. `orrery` (not `uid`). Set together with the previous one.                                                                   |
+
+The commented-out optional variables in `.env.example` are left unset on purpose: an empty value is not the same as unset.
 
 ## Secrets
 
@@ -109,7 +208,7 @@ Things to know:
 
 ## Start
 
-Create the [link client](#create-the-link-client) in Asterism first and put its id in `.env`; approving the resource server comes later, once the worker is reachable.
+Approving the resource server in Asterism comes after this, once the worker is reachable.
 
 ```sh
 docker compose up -d
@@ -165,78 +264,7 @@ NPM renders the custom location as its own `location /link { ... }` block with a
 
 Traefik's access log (enabled in the compose file, to the container's stdout) records the request path too; assume it includes the query string. Keep Docker's log retention short for the `traefik` service, or remove `--accesslog=true` from `compose.yaml` if you do not need it.
 
-## OIDC provider setup
-
-Three separate OIDC relationships are involved. Mixing them up is the commonest mistake.
-
-| Relationship       | Who logs in                | Provider                       |
-| ------------------ | -------------------------- | ------------------------------ |
-| Asterism's login   | The user, at Asterism      | Asterism's upstream provider   |
-| Vikunja's login    | The user, at Vikunja       | Vikunja's OIDC provider        |
-| Orrery's link flow | The user, at both, in turn | Asterism first, then Vikunja's |
-
-In many installs Asterism's and Vikunja's providers are two Authentik applications in one Authentik, which is fine.
-
-### Asterism's upstream provider
-
-This already exists if Asterism works. Orrery adds two requirements, both from the upstream OIDC provider section of [Asterism's deployment notes](https://github.com/Mahasamuha/asterism-proxy/blob/main/docs/deployment.md):
-
-- The provider must issue refresh tokens to Asterism. Asterism asks for `offline_access` and redeems the provider's refresh token whenever a client refreshes. Without that, every refresh fails and users are asked to sign in again constantly.
-- If you use the [identity binding](#optional-identity-binding), the provider must emit one extra claim holding a stable user id.
-
-**In Authentik:** on the OAuth2/OpenID provider Asterism uses, allow the `refresh_token` grant (under Advanced protocol settings, or in the authorization flow setup, depending on the version) and add the `offline_access` scope mapping to Selected Scopes.
-
-### Vikunja's OIDC provider
-
-Orrery sends the user to Vikunja's own OIDC provider to log in, and Vikunja then returns the browser to Orrery with a code. Orrery hands that code to Vikunja, which does the exchange and returns a session. So Orrery never needs the provider's client secret, and the client can stay confidential in the provider.
-
-1. Add `https://tasks.<ORRERY_DOMAIN>/link/callback/backend` to the provider's allowed redirect URIs, alongside Vikunja's own. Matching is exact: scheme, host, path, no trailing slash. **In Authentik:** the Vikunja provider, Redirect URIs, add it with matching mode "Strict".
-2. Find the provider key. It is the key under `auth.openid.providers` in Vikunja's config, and Vikunja lists it in its public info endpoint:
-
-   ```sh
-   curl -s https://vikunja.example.com/api/v1/info | jq '.auth.openid_connect.providers'
-   ```
-
-   Use the `key` of the entry (for example `authentik`) as `TASKS_VIKUNJA_OIDC_PROVIDER`. A worker with a key Vikunja does not list fails at link time with "Vikunja has no OpenID provider with key ...".
-
-3. Vikunja users with TOTP two-factor enabled cannot link: Vikunja asks for a passcode that Orrery's flow cannot supply. They must turn TOTP off in Vikunja (the provider's own second factor still applies).
-
-### Optional: identity binding
-
-Without this, the link relies on the user being signed in to the same account at the provider in both steps. With it, Orrery checks that the Vikunja account that logged in belongs to the same person as the Asterism user, and aborts the link on a mismatch (the user sees "signed in as a different account"). It needs three things to agree on one stable id, `request.user.uid` in the Authentik examples:
-
-1. A property mapping on **Vikunja's** provider that sets `extra_settings_links`. Vikunja copies this claim onto the user at every OIDC login and returns it read-only. **In Authentik:** create a Scope Mapping (name it `vikunja-orrery-uid`) with an expression like this, and add it to the Vikunja provider's Selected Scopes:
-
-   ```python
-   return {
-       "extra_settings_links": {
-           "orrery": {
-               "text": "Orrery",
-               "url": f"https://authentik.example.com/if/user/?uid={request.user.uid}",
-           }
-       }
-   }
-   ```
-
-   The key (`orrery`) is `ORRERY_TASKS__IDENTITY_LINK_KEY`; the id must be in the URL's `uid` query parameter, not the fragment. Orrery never fetches the URL; Vikunja shows it as a link in the user's settings menu, so point it somewhere useful, such as the user's Authentik page.
-
-2. A claim on **Asterism's** provider carrying the same id. **In Authentik:** a Scope Mapping returning `{"orrery_uid": request.user.uid}`, added to the provider Asterism uses. The claim name (`orrery_uid`) is `ORRERY_TASKS__IDENTITY_CLAIM`.
-
-3. Asterism releasing that claim to Orrery's token, and the user consenting to it:
-
-   ```sh
-   asterism-cli resource-server set https://tasks.mcp.example.com/mcp --release-claims orrery_uid
-   ```
-
-   (Or pass `--release-claims` to `approve`.) If your provider names the claim differently, Asterism's `OIDC_CLAIM_MAP` maps it. Users who consented before the claim was released must consent again.
-
-Then set `ORRERY_TASKS__IDENTITY_CLAIM` and `ORRERY_TASKS__IDENTITY_LINK_KEY` in `.env` and run `docker compose up -d`. They must be set together; the worker refuses to start with only one.
-
-**Not verified:** that Authentik sends the nested `extra_settings_links` object in exactly the shape Vikunja parses, and that the mappings' claims reach the token with the scopes each side requests. After the first link, open Vikunja's settings: the link named "Orrery" should appear there. If it does not, Vikunja did not receive the claim and every link will fail the identity check. The scope mapping may also need to be tied to a scope the client actually requests.
-
-## Asterism
-
-### Approve the resource server
+## Approve the resource server in Asterism
 
 Asterism only issues tokens for resource servers an admin has approved. The identifier is the module's audience, `https://tasks.<ORRERY_DOMAIN>/mcp`. Run the command inside Asterism's container:
 
@@ -244,7 +272,13 @@ Asterism only issues tokens for resource servers an admin has approved. The iden
 docker compose exec asterism-proxy asterism-cli resource-server approve https://tasks.mcp.example.com/mcp
 ```
 
-(Run it from Asterism's own compose directory, and use its real service name.)
+(Run it from Asterism's own compose directory, and use its real service name.) With the [identity binding](#optional-identity-binding), release its claim in the same command, using the claim name you chose there:
+
+```sh
+docker compose exec asterism-proxy asterism-cli resource-server approve https://tasks.mcp.example.com/mcp --release-claims orrery_uid
+```
+
+On an already approved server, `resource-server set <identifier> --release-claims orrery_uid` does the same. Users who consented before the claim was released must consent again, which means revoking their grant at Asterism's `/grants`.
 
 Asterism fetches the module's protected-resource metadata from that public URL and refuses the server if the fetch or the checks fail, so Orrery must already be up, routed and reachable through NPM before you approve. If that hostname resolves to a private address from Asterism's container (split DNS, or a hairpin that does not work), add `--internal`, which allows private addresses for this server only.
 
@@ -258,21 +292,6 @@ docker compose exec asterism-proxy asterism-cli resource-server policy https://t
 ```
 
 The worker also lists `offline_access` in `scopes_supported`. Clients such as Claude.ai request exactly what is listed, so listing it is what gets them a refresh token and keeps them connected. Asterism treats it as a hint only; it does not appear among the scopes.
-
-### Create the link client
-
-The link flow signs the user in at Asterism with a registered client, "Orrery link". In Asterism's admin UI (`/admin`, registered clients):
-
-1. Add a client named "Orrery link": public, PKCE (no secret).
-2. Redirect URI: `https://tasks.<ORRERY_DOMAIN>/link/callback/identity`. Add one per module; it must match exactly. The worker also logs the exact URI at startup.
-3. Copy the `static_...` client id it issues into `ORRERY_LINK_CLIENT_ID` in `.env`.
-4. If the stack is already running, recreate the worker so it picks the id up:
-
-   ```sh
-   docker compose up -d
-   ```
-
-Changes in the admin UI need a recent re-authentication, which Asterism prompts for.
 
 ## Connect a client
 
@@ -301,20 +320,21 @@ After that, tool calls work until the minted token expires (`ORRERY_TASKS__TOKEN
 
 ## Troubleshooting
 
-| Symptom                                                  | Cause                                                                                                                      | Fix                                                                                                                                                |
-| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `404` from Traefik                                       | No router for that `Host`: `routes.sh` not run, or the request's `Host` is not `<module>.<ORRERY_DOMAIN>`.                 | Run `./routes.sh tasks`, check `--show`, and check the Host header in your test.                                                                   |
-| `503` from Traefik                                       | The router exists but no worker is registered, or its `/health` check fails.                                               | `docker compose ps` and `logs tasks`. A worker that started registers itself; one that failed to start does not.                                   |
-| `401 invalid_token`, audience mismatch                   | The token's audience is not the worker's `AUDIENCE` (default `https://tasks.<ORRERY_DOMAIN>/mcp`).                         | Approve in Asterism with exactly that identifier. A trailing slash or a different host makes a different resource.                                 |
-| `resource-server approve` fails                          | Metadata unreachable from Asterism, `authorization_servers` does not include Asterism's issuer, or a private address.      | Make sure Orrery is up and routed, `ORRERY_ASTERISM_ISSUER` equals Asterism's `ISSUER_URL`, and use `--internal` for private addresses.            |
-| Link page says it expired (`410`)                        | The link id is single use and lasts 15 minutes; it was opened twice or too late.                                           | Ask the assistant to retry the tool for a new link.                                                                                                |
-| "Signed in as a different account" (`403`)               | The Asterism sign-in in the link flow was a different user from the one who called the tool, or the identity check failed. | Use the same account; with identity binding on, check that the Vikunja user is the same person.                                                    |
-| Vikunja error about `redirect_uri` mismatch              | `https://tasks.<ORRERY_DOMAIN>/link/callback/backend` is not an allowed redirect URI of Vikunja's provider.                | Add it exactly (strict match).                                                                                                                     |
-| Asterism error about `redirect_uri` at the identity step | The "Orrery link" client lacks `.../link/callback/identity`.                                                               | Add it in Asterism's admin UI; it must match exactly.                                                                                              |
-| Worker exits at start with a `ConfigError`               | A variable is missing or invalid. All problems are listed together, with did-you-mean hints for mistyped names.            | `docker compose logs tasks` and fix `.env`. See [Startup order](/orrery/guide/running/#startup-order).                                             |
-| `NOAUTH` or `WRONGPASS` in a log                         | A secret is unreadable or does not match `users.acl`.                                                                      | Check owners and modes (the `chown` note under [Secrets](#secrets)). If you changed a password file, run `./setup.sh` and recreate the containers. |
-| Traefik logs `WatchTree channel is closed`               | Traefik cannot read a key under `traefik/` (a key it is not allowed to read, or a malformed one).                          | `./routes.sh --show`; remove any stray key with `--remove`. Keys Orrery writes are all readable by Traefik's user.                                 |
-| Users keep being asked to sign in again at the client    | Asterism's provider issues no refresh token, or the client does not request `offline_access`.                              | See [Asterism's upstream provider](#asterisms-upstream-provider); check the worker's metadata lists `offline_access`.                              |
+| Symptom                                                                                     | Cause                                                                                                                      | Fix                                                                                                                                                |
+| ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `404` from Traefik                                                                          | No router for that `Host`: `routes.sh` not run, or the request's `Host` is not `<module>.<ORRERY_DOMAIN>`.                 | Run `./routes.sh tasks`, check `--show`, and check the Host header in your test.                                                                   |
+| `503` from Traefik                                                                          | The router exists but no worker is registered, or its `/health` check fails.                                               | `docker compose ps` and `logs tasks`. A worker that started registers itself; one that failed to start does not.                                   |
+| `401 invalid_token`, audience mismatch                                                      | The token's audience is not the worker's `AUDIENCE` (default `https://tasks.<ORRERY_DOMAIN>/mcp`).                         | Approve in Asterism with exactly that identifier. A trailing slash or a different host makes a different resource.                                 |
+| `resource-server approve` fails                                                             | Metadata unreachable from Asterism, `authorization_servers` does not include Asterism's issuer, or a private address.      | Make sure Orrery is up and routed, `ORRERY_ASTERISM_ISSUER` equals Asterism's `ISSUER_URL`, and use `--internal` for private addresses.            |
+| Link page says it expired (`410`)                                                           | The link id is single use and lasts 15 minutes; it was opened twice or too late.                                           | Ask the assistant to retry the tool for a new link.                                                                                                |
+| "Signed in as a different account" (`403`)                                                  | The Asterism sign-in in the link flow was a different user from the one who called the tool, or the identity check failed. | Use the same account; with identity binding on, check that the Vikunja user is the same person.                                                    |
+| Link fails after the Vikunja sign-in; `tasks` log says `vikunja link identity check failed` | The identity binding's check failed; the log's `reason` says which side.                                                   | See the reason table under [Optional: identity binding](#optional-identity-binding).                                                               |
+| Vikunja error about `redirect_uri` mismatch                                                 | `https://tasks.<ORRERY_DOMAIN>/link/callback/backend` is not an allowed redirect URI of Vikunja's provider.                | Add it exactly (strict match).                                                                                                                     |
+| Asterism error about `redirect_uri` at the identity step                                    | The "Orrery link" client lacks `.../link/callback/identity`.                                                               | Add it in Asterism's admin UI; it must match exactly.                                                                                              |
+| Worker exits at start with a `ConfigError`                                                  | A variable is missing or invalid. All problems are listed together, with did-you-mean hints for mistyped names.            | `docker compose logs tasks` and fix `.env`. See [Startup order](/orrery/guide/running/#startup-order).                                             |
+| `NOAUTH` or `WRONGPASS` in a log                                                            | A secret is unreadable or does not match `users.acl`.                                                                      | Check owners and modes (the `chown` note under [Secrets](#secrets)). If you changed a password file, run `./setup.sh` and recreate the containers. |
+| Traefik logs `WatchTree channel is closed`                                                  | Traefik cannot read a key under `traefik/` (a key it is not allowed to read, or a malformed one).                          | `./routes.sh --show`; remove any stray key with `--remove`. Keys Orrery writes are all readable by Traefik's user.                                 |
+| Users keep being asked to sign in again at the client                                       | Asterism's provider issues no refresh token, or the client does not request `offline_access`.                              | See [Asterism's upstream provider](#asterisms-upstream-provider); check the worker's metadata lists `offline_access`.                              |
 
 ## Upgrading and backups
 
