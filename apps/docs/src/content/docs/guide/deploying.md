@@ -93,7 +93,7 @@ Orrery sends the user to Vikunja's own OIDC provider to log in, and Vikunja then
 
 ### Optional: identity binding
 
-Without this, the link relies on the user being signed in to the same account at the provider in both steps. With it, Orrery checks that the Vikunja account that logged in belongs to the same person as the Asterism user, and aborts the link on a mismatch. Both sides must carry one stable id, `request.user.uid` in the Authentik examples. Decide two names now, because `.env` and Asterism need them later:
+Without this, the link relies on the user being signed in to the same account at the provider in both steps. With it, Orrery checks that the Vikunja account that logged in belongs to the same person as the Asterism user, and aborts the link on a mismatch. Both sides must carry one stable id, `request.user.uid` in the Authentik examples. The examples are for Authentik; other providers may not fully support this method, in particular building the nested `extra_settings_links` claim Vikunja needs. Without the binding, linking still works. Decide two names now, because `.env` and Asterism need them later:
 
 | Name                                           | Example      | Used in                                                                                                           |
 | ---------------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------- |
