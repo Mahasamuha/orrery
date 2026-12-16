@@ -102,7 +102,7 @@ Without this, the link relies on the user being signed in to the same account at
 
 **Scopes.** Authentik runs a scope mapping only when the client requests that mapping's scope, so each mapping's scope name matters:
 
-- Asterism requests exactly `openid email profile offline_access`, with no setting to add more. A mapping on Asterism's provider under its own scope name (say `orrery`) never runs, and every link fails with `claim_missing`. Give it one of those four scope names.
+- Asterism requests exactly `openid email profile offline_access`, with no setting to add more. A mapping on Asterism's provider under its own scope name (say `orrery`) never runs, and every link fails with `claim_missing`. Give it one of those four scope names; `profile` works, and Authentik merges it with the built-in profile mapping.
 - Vikunja requests the `scope` in its provider config (`auth.openid.providers.<key>.scope`, default `openid email profile`), and Orrery's link step requests the same. If Vikunja's mapping uses its own scope name, add that scope to Vikunja's `scope` setting and restart Vikunja.
 - Asterism stores only the claims in the ID token. **In Authentik:** keep "Include claims in id_token" on for Asterism's provider.
 
