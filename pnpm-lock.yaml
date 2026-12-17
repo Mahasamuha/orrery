@@ -84,6 +84,9 @@ importers:
       '@mahasamuha/asterism-verify':
         specifier: ^0.3.0
         version: 0.3.0(express@5.3.0)
+      '@mahasamuha/theme':
+        specifier: ^0.2.0
+        version: 0.2.0
       '@modelcontextprotocol/server':
         specifier: 2.4.0
         version: 2.4.0
@@ -677,6 +680,15 @@ packages:
       express: ^5.2.1
     peerDependenciesMeta:
       express:
+        optional: true
+
+  '@mahasamuha/theme@0.2.0':
+    resolution: {integrity: sha512-QMuLr2am4x9h+T/h4NJG5VAhn2Y9yYT3xPbPFEOYRXO/bWwoaKLyLtiHoJDRiFOtignPwdsmxSdfvgsHQoXmAQ==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      react: '>=18'
+    peerDependenciesMeta:
+      react:
         optional: true
 
   '@modelcontextprotocol/client@2.4.0':
@@ -3468,6 +3480,8 @@ snapshots:
       jose: 6.3.0
     optionalDependencies:
       express: 5.3.0
+
+  '@mahasamuha/theme@0.2.0': {}
 
   '@modelcontextprotocol/client@2.4.0':
     dependencies:

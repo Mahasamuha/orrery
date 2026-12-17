@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { componentsCss, tokensCss } from '@mahasamuha/theme';
 import { escapeHtml, interstitialPage, messagePage, securityHeaders } from './pages.js';
 
 describe('pages', () => {
@@ -8,12 +9,22 @@ describe('pages', () => {
 
   it('renders an accessible message page', () => {
     const html = messagePage('Oops', 'Try <again>');
-    expect(html).toContain('<html lang="en">');
+    expect(html).toContain('<html lang="en" data-color-scheme="auto">');
     expect(html).toContain('name="viewport"');
     expect(html).toContain('<title>Oops</title>');
     expect(html.match(/<h1>/g)).toHaveLength(1);
     expect(html).toContain('Try &lt;again&gt;');
     expect(html).not.toContain('<script');
+  });
+
+  it('inlines the design system CSS and loads nothing the CSP would block', () => {
+    const html = messagePage('Linked', 'Done.');
+    expect(html).toContain(tokensCss);
+    expect(html).toContain(componentsCss);
+    // default-src 'none': no fonts, images or imported sheets may be fetched.
+    expect(html).not.toMatch(/url\(|@import|<link|<img|<script/);
+    expect(html.match(/<\/style>/g)).toHaveLength(1);
+    expect(html).toContain('<span class="maha-wordmark">mahasamuha</span>');
   });
 
   it('renders the interstitial with an escaped state id and escaped names', () => {
@@ -27,7 +38,9 @@ describe('pages', () => {
     expect(html).toContain('method="post"');
     expect(html).toContain('name="s" value="&quot;&gt;&lt;script&gt;');
     expect(html).not.toContain('<script');
-    expect(html).toContain('Continue');
+    expect(html).toContain(
+      '<button type="submit" class="maha-focus maha-button">Continue</button>',
+    );
   });
 
   it('builds the security headers', () => {

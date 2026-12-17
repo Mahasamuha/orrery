@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@mahasamuha/asterism-verify": "^0.3.0",
+    "@mahasamuha/theme": "^0.2.0",
     "@modelcontextprotocol/server": "2.4.0",
     "@opentelemetry/api": "^1.10.0",
     "@prefecthq/fastmcp-ts": "1.17.0",
