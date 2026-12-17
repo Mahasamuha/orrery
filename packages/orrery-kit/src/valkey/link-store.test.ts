@@ -145,7 +145,10 @@ describe('link flow', () => {
     identity,
     backend,
     { ...backend, scratch: undefined },
-    { ...backend, hookState: 'link.state.jwt' },
+    {
+      ...backend,
+      hookReturn: { linked: 'https://a/return?o=linked', error: 'https://a/return?o=error' },
+    },
   ])('round trips and is single use: %j', async (flow) => {
     const { store, setCalls } = make();
     const id = await store.createFlow(flow);
@@ -188,12 +191,41 @@ describe('link flow', () => {
       { v: 1, phase: 'backend', sub: 's', backendState: 1, claims: {} },
     ],
     [
-      'backend non-string hookState',
-      { v: 1, phase: 'backend', sub: 's', backendState: 'b', claims: {}, hookState: 1 },
+      'backend non-object hookReturn',
+      { v: 1, phase: 'backend', sub: 's', backendState: 'b', claims: {}, hookReturn: 'x' },
     ],
     [
-      'backend empty hookState',
-      { v: 1, phase: 'backend', sub: 's', backendState: 'b', claims: {}, hookState: '' },
+      'backend hookReturn missing error',
+      {
+        v: 1,
+        phase: 'backend',
+        sub: 's',
+        backendState: 'b',
+        claims: {},
+        hookReturn: { linked: 'l' },
+      },
+    ],
+    [
+      'backend hookReturn empty linked',
+      {
+        v: 1,
+        phase: 'backend',
+        sub: 's',
+        backendState: 'b',
+        claims: {},
+        hookReturn: { linked: '', error: 'e' },
+      },
+    ],
+    [
+      'backend hookReturn non-string error',
+      {
+        v: 1,
+        phase: 'backend',
+        sub: 's',
+        backendState: 'b',
+        claims: {},
+        hookReturn: { linked: 'l', error: 1 },
+      },
     ],
     ['sub missing', { v: 1, phase: 'backend', backendState: 'b', claims: {} }],
   ])('throws on stored flow: %s', async (_name, record) => {

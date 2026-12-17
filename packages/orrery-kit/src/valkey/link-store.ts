@@ -44,6 +44,12 @@ function parseLinkState(raw: string): LinkState {
   return { sub, createdAt };
 }
 
+function isHookReturn(value: unknown): value is { linked: string; error: string } {
+  if (!isPlainObject(value)) return false;
+  const { linked, error } = value;
+  return typeof linked === 'string' && linked !== '' && typeof error === 'string' && error !== '';
+}
+
 function parseFlow(raw: string): LinkFlow {
   const r = parseRecord(raw, 'link flow');
   const { sub } = r;
@@ -56,11 +62,11 @@ function parseFlow(raw: string): LinkFlow {
     return { phase: 'identity', sub, oauthState, pkceVerifier };
   }
   if (r['phase'] === 'backend') {
-    const { claims, scratch, backendState, hookState } = r;
+    const { claims, scratch, backendState, hookReturn } = r;
     if (!isPlainObject(claims) || typeof backendState !== 'string' || backendState === '') {
       throw new Error('stored link flow is malformed');
     }
-    if (hookState !== undefined && (typeof hookState !== 'string' || hookState === '')) {
+    if (hookReturn !== undefined && !isHookReturn(hookReturn)) {
       throw new Error('stored link flow is malformed');
     }
     return {
@@ -69,7 +75,9 @@ function parseFlow(raw: string): LinkFlow {
       backendState,
       claims,
       ...(scratch !== undefined && { scratch }),
-      ...(hookState !== undefined && { hookState }),
+      ...(hookReturn !== undefined && {
+        hookReturn: { linked: hookReturn.linked, error: hookReturn.error },
+      }),
     };
   }
   throw new Error('stored link flow has an unknown phase');

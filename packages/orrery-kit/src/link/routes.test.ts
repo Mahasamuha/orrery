@@ -115,7 +115,6 @@ function setup(
     credentials,
     verifier,
     asterism,
-    asterismIssuer: ISSUER,
     flowTtlMs: 600_000,
     log: overrides.logger ?? cap.logger,
   });
@@ -877,7 +876,7 @@ describe('GET /link/callback/backend', () => {
     );
   });
 
-  it('requires the backend state before completing', async () => {
+  it('requires the backend state before completing, and a missing state burns the flow', async () => {
     const c = setup();
     const b = await identityDone(c);
     const missing = await c.call('/link/callback/backend', {
@@ -886,13 +885,14 @@ describe('GET /link/callback/backend', () => {
     });
     expect(missing.status).toBe(400);
     expect(c.module.completeCount).toBe(0);
-    // A missing state is a shape error: it does not burn the flow.
-    const ok = await c.call('/link/callback/backend', {
+    // The state is checked after consuming (a hook flow needs to know it is one), so a missing
+    // state burns the flow like a wrong one.
+    const retry = await c.call('/link/callback/backend', {
       query: `${b.q}&code=x`,
       headers: cookieHeader(b.cookie),
     });
-    expect(ok.status).toBe(200);
-    expect(c.module.completeCount).toBe(1);
+    expect(retry.status).toBe(400);
+    expect(c.module.completeCount).toBe(0);
   });
 
   it('rejects a wrong backend state, and the flow is burnt', async () => {
@@ -1220,6 +1220,28 @@ describe('GET /link/hook', () => {
     },
   );
 
+  it('start leg: an unexpected error is a 500 with a ref and no internal text', async () => {
+    const c = setup();
+    vi.spyOn(c.verifier.link, 'start').mockRejectedValueOnce(new Error('jwks exploded'));
+    const state = c.verifier.issueLinkState({ sub: 'user-1' });
+    const res = await c.call('/link/hook', { query: `?state=${state}` });
+    expect(res.status).toBe(500);
+    const body = await res.text();
+    expect(body).toMatch(/\(ref [0-9a-f]{8}\)/);
+    expect(body).not.toContain('jwks exploded');
+  });
+
+  it('finish leg: an unexpected error is a 500 with a ref, no internal text, helper cookie cleared', async () => {
+    const c = setup();
+    vi.spyOn(c.verifier.link, 'finish').mockRejectedValueOnce(new Error('jwks exploded'));
+    const res = await c.call('/link/hook', { query: '?code=code-1', headers: hookCookie });
+    expect(res.status).toBe(500);
+    const body = await res.text();
+    expect(body).toMatch(/\(ref [0-9a-f]{8}\)/);
+    expect(body).not.toContain('jwks exploded');
+    expect(res.headers.get('set-cookie')).toContain(`${FAKE_LINK_COOKIE}=;`);
+  });
+
   it('finish leg: a failed redemption clears the helper cookie and links nothing', async () => {
     const c = setup();
     const res = await c.call('/link/hook', { query: '?code=unknown', headers: hookCookie });
@@ -1276,7 +1298,14 @@ describe('GET /link/hook', () => {
     expect(res.headers.getSetCookie()).toHaveLength(1);
     expect(res.headers.get('set-cookie')).toMatch(/^__Host-orrery-link-tasks=/);
     const flow = c.store.inspectFlow(cookieOf(res));
-    expect(flow).toMatchObject({ phase: 'backend', sub: 'user-1', hookState: state });
+    expect(flow).toMatchObject({
+      phase: 'backend',
+      sub: 'user-1',
+      hookReturn: {
+        linked: returnUrl(state, { outcome: 'linked' }),
+        error: returnUrl(state, { outcome: 'error', error_description: 'link_failed' }),
+      },
+    });
   });
 
   it('finish leg: a failure after confirmation returns to Asterism with outcome=error, cookie cleared', async () => {
@@ -1317,6 +1346,29 @@ describe('GET /link/hook', () => {
       return { state, flowId, q: `?state=${backendState}` };
     }
 
+    it('redirects to exactly the URLs the confirmation produced', async () => {
+      const c = setup();
+      const finish = c.verifier.link.finish.bind(c.verifier.link);
+      let produced: { linked: string; error: string } | undefined;
+      vi.spyOn(c.verifier.link, 'finish').mockImplementation(async (code, cookie) => {
+        const confirmation = await finish(code, cookie);
+        produced = {
+          linked: confirmation.returnUrl('linked'),
+          error: confirmation.returnUrl('error', 'link_failed'),
+        };
+        return confirmation;
+      });
+      const h = await hookToBackend(c);
+      const ok = await c.call('/link/callback/backend', {
+        query: h.q,
+        headers: cookieHeader(h.flowId),
+      });
+      expect(ok.headers.get('location')).toBe(produced?.linked);
+      expect(produced?.error).toBe(
+        returnUrl(h.state, { outcome: 'error', error_description: 'link_failed' }),
+      );
+    });
+
     it('stores the credential and returns to Asterism as linked', async () => {
       const c = setup();
       const h = await hookToBackend(c);
@@ -1342,6 +1394,7 @@ describe('GET /link/hook', () => {
       const loc = res.headers.get('location') ?? '';
       expect(loc).toBe(returnUrl(h.state, { outcome: 'error', error_description: 'link_failed' }));
       expect(loc).not.toContain('secret');
+      expect(res.headers.get('set-cookie')).toContain('Max-Age=0');
       expect(await c.credentials.get('user-1')).toBeUndefined();
     });
 
@@ -1355,15 +1408,34 @@ describe('GET /link/hook', () => {
       });
       expect(res.status).toBe(303);
       expect(res.headers.get('location')).toContain('outcome=error');
+      expect(res.headers.get('set-cookie')).toContain('Max-Age=0');
     });
 
-    it('keeps the pre-consume failures as pages, not redirects', async () => {
+    it.each([
+      ['a mismatched', '?state=wrong&code=x'],
+      ['a missing', '?code=x'],
+    ])('returns to Asterism as error with %s state, storing nothing', async (_name, query) => {
+      const c = setup();
+      const h = await hookToBackend(c);
+      const res = await c.call('/link/callback/backend', {
+        query,
+        headers: cookieHeader(h.flowId),
+      });
+      expect(res.status).toBe(303);
+      expect(res.headers.get('location')).toBe(
+        returnUrl(h.state, { outcome: 'error', error_description: 'link_failed' }),
+      );
+      expect(res.headers.get('set-cookie')).toContain('Max-Age=0');
+      expect(c.module.completeCount).toBe(0);
+      expect(await c.credentials.get('user-1')).toBeUndefined();
+      expect(c.store.flowCount).toBe(0);
+    });
+
+    it('keeps a missing cookie as a page, not a redirect', async () => {
       const c = setup();
       const h = await hookToBackend(c);
       const noCookie = await c.call('/link/callback/backend', { query: h.q });
       expect(noCookie.status).toBe(400);
-      const badState = await c.call('/link/callback/backend', { headers: cookieHeader(h.flowId) });
-      expect(badState.status).toBe(400);
     });
   });
 });

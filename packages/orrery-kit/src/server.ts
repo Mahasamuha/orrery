@@ -26,7 +26,7 @@ import type {
 export interface LinkDeps {
   /** Stores link states and flows. */
   readonly store: LinkStore;
-  /** Verifies the Asterism identity token from the /link round-trip (same trust as tool auth). */
+  /** Verifies the Asterism identity token from the /link round-trip and redeems link codes at /link/hook (same trust as tool auth). */
   readonly verifier: Verifier;
   /** Client for Asterism's OAuth endpoints (the identity step of the flow). */
   readonly asterism: AsterismClient;
@@ -163,7 +163,6 @@ export function buildModuleServer<B>(
       credentials: deps.credentials,
       verifier,
       asterism,
-      asterismIssuer: deps.asterismIssuer,
       flowTtlMs,
       log,
     });

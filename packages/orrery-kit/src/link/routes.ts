@@ -42,8 +42,6 @@ export interface LinkRouteDeps {
   readonly credentials: CredentialStore;
   readonly verifier: Verifier;
   readonly asterism: AsterismClient;
-  /** Asterism's issuer URL; the link hook sends the browser back to `<issuer>/oauth/link/return`. */
-  readonly asterismIssuer: string;
   /** Lifetime of each flow record (one per phase), and of the flow cookie. */
   readonly flowTtlMs: number;
   readonly log: OrreryLogger;
@@ -123,25 +121,6 @@ export function linkHookUrl(publicUrl: string): string {
   return `${new URL(publicUrl).origin}/link/hook`;
 }
 
-/** Outcomes the hook reports on Asterism's `/oauth/link/return`. */
-type HookOutcome = 'linked' | 'error';
-
-/**
- * Where the link hook sends the browser when the backend leg ends: Asterism's return endpoint,
- * with the link-state JWT it issued. `errorDescription` is a fixed code, never internal text
- * (Asterism logs it).
- */
-function hookReturnUrl(
-  asterismIssuer: string,
-  hookState: string,
-  outcome: HookOutcome,
-  errorDescription?: string,
-): string {
-  const params = new URLSearchParams({ state: hookState, outcome });
-  if (errorDescription !== undefined) params.set('error_description', errorDescription);
-  return `${asterismIssuer.replace(/\/+$/, '')}/oauth/link/return?${params.toString()}`;
-}
-
 /** The URL the backend redirects back to; passed to startLink as `callbackUrl`. */
 function backendCallbackUrl(publicUrl: string): string {
   return `${new URL(publicUrl).origin}/link/callback/backend`;
@@ -181,7 +160,7 @@ function methodNotAllowed(allow: string): Response {
 }
 
 export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
-  const { module, config, store, credentials, verifier, asterism, asterismIssuer, log } = deps;
+  const { module, config, store, credentials, verifier, asterism, log } = deps;
   const moduleName = module.name;
   const publicUrl = new URL(config.publicUrl);
   const publicOrigin = publicUrl.origin;
@@ -320,10 +299,14 @@ export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
   /**
    * Runs the module's startLink for `user`, checks the redirect it returns, stores the backend
    * flow and sends the browser there. Shared by the identity callback and the link hook, which
-   * differ only in where the user and claims come from. `hookState` marks a hook flow: the
-   * backend callback then ends at Asterism's return endpoint instead of a message page.
+   * differ only in where the user and claims come from. `hookReturn` marks a hook flow: the
+   * backend callback then ends by redirecting to one of these Asterism URLs instead of showing a
+   * message page.
    */
-  async function beginBackendLeg(user: OrreryUser, hookState?: string): Promise<Response> {
+  async function beginBackendLeg(
+    user: OrreryUser,
+    hookReturn?: { linked: string; error: string },
+  ): Promise<Response> {
     if (module.startLink === undefined) throw new Error('module does not implement startLink');
 
     const startLink = module.startLink.bind(module);
@@ -364,7 +347,7 @@ export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
       claims: user.claims,
       backendState,
       ...(scratch !== undefined ? { scratch } : {}),
-      ...(hookState !== undefined ? { hookState } : {}),
+      ...(hookReturn !== undefined ? { hookReturn } : {}),
     });
     return redirect(target.toString(), flowCookie(moduleName, backendFlowId, flowTtlSeconds));
   }
@@ -428,6 +411,25 @@ export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
   });
 
   /**
+   * Reads the stored credential for `sub`. A failed read throws: overwriting without knowing the
+   * old credential would orphan it. The exception is a record that exists but cannot be unsealed
+   * or parsed: it can never be used or revoked, so it reads as absent (logged with `message`) and
+   * the new credential replaces it. An expired credential also reads as absent.
+   */
+  async function readStoredCredential(
+    sub: string,
+    message: string,
+  ): Promise<Awaited<ReturnType<CredentialStore['get']>>> {
+    try {
+      return await credentials.get(sub);
+    } catch (err) {
+      if (!(err instanceof CredentialUnreadableError)) throw err;
+      routeLog.warn({ sub, errorChain: serializeChain(err) }, message);
+      return undefined;
+    }
+  }
+
+  /**
    * Runs completeLink for a consumed backend flow and stores the credential, revoking the one it
    * replaces. Throws on any failure; nothing is stored unless completeLink succeeded.
    */
@@ -457,21 +459,10 @@ export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
       }),
     );
 
-    // A failed read throws: overwriting without knowing the old credential would orphan it. The
-    // exception is a record that exists but cannot be unsealed or parsed: it can never be used
-    // or revoked, so it must not block re-linking; the new credential replaces it.
-    // An expired stored credential reads as missing (get returns undefined), so it is not revoked.
-    let previous: Awaited<ReturnType<CredentialStore['get']>>;
-    try {
-      previous = await credentials.get(flow.sub);
-    } catch (err) {
-      if (!(err instanceof CredentialUnreadableError)) throw err;
-      hookLog.warn(
-        { errorChain: serializeChain(err) },
-        'stored credential unreadable; replacing it without revoking',
-      );
-      previous = undefined;
-    }
+    const previous = await readStoredCredential(
+      flow.sub,
+      'stored credential unreadable; replacing it without revoking',
+    );
     await credentials.put(flow.sub, credential);
 
     // Only after a successful put, and never when the backend handed back the same secret.
@@ -494,14 +485,25 @@ export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
   }
 
   const backend = route('/link/callback/backend', 'GET', async (request, url) => {
-    // Shape check before consuming; a mismatch after consuming burns the flow by design (see
-    // the identity callback).
-    const state = url.searchParams.get('state');
-    if (state === null || state === '') throw badRequest();
+    // Unlike the identity callback, the state check comes after consuming: a hook flow must
+    // answer a bad state with a redirect to Asterism, and only the consumed flow says which kind
+    // this is. A mismatch burns the flow by design (see the identity callback).
     const flow = await consumeCookieFlow(request);
-    if (flow.phase !== 'backend' || !sameSecret(state, flow.backendState)) throw badRequest();
+    const state = url.searchParams.get('state');
+    const stateOk =
+      flow.phase === 'backend' &&
+      state !== null &&
+      state !== '' &&
+      sameSecret(state, flow.backendState);
+    if (!stateOk) {
+      // The user is mid-flow at Asterism: send them back to its retry interstitial.
+      if (flow.phase === 'backend' && flow.hookReturn !== undefined) {
+        return redirect(flow.hookReturn.error, clearFlowCookie(moduleName));
+      }
+      throw badRequest();
+    }
 
-    if (flow.hookState === undefined) {
+    if (flow.hookReturn === undefined) {
       await completeBackendLeg(flow, url.searchParams);
       return html(200, messagePage('Linked', 'Linked. Go back to your assistant and retry.'), {
         'Set-Cookie': clearFlowCookie(moduleName),
@@ -514,11 +516,11 @@ export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
     let returnTo: string;
     try {
       await completeBackendLeg(flow, url.searchParams);
-      returnTo = hookReturnUrl(asterismIssuer, flow.hookState, 'linked');
+      returnTo = flow.hookReturn.linked;
     } catch (err) {
       const ref = randomBytes(4).toString('hex');
       logErrorChain(routeLog, err, { ref, path: '/link/callback/backend' }, 'link hook failed');
-      returnTo = hookReturnUrl(asterismIssuer, flow.hookState, 'error', HOOK_ERROR_CODE);
+      returnTo = flow.hookReturn.error;
     }
     return redirect(returnTo, clearFlowCookie(moduleName));
   });
@@ -561,28 +563,27 @@ export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
     // outcome=error (its interstitial offers retry) rather than stranding the user on our page.
     try {
       const { sub } = confirmation;
+      // Stored on the flow so the backend callback, which has no confirmation, can finish the
+      // round trip. Both URLs carry the link-state JWT.
+      const hookReturn = {
+        linked: confirmation.returnUrl('linked'),
+        error: confirmation.returnUrl('error', HOOK_ERROR_CODE),
+      };
 
       // Already linked: nothing to do but tell Asterism. An unreadable record counts as not
       // linked, as in the backend callback: it can never be used, and re-linking replaces it.
-      let existing: Awaited<ReturnType<CredentialStore['get']>>;
-      try {
-        existing = await credentials.get(sub);
-      } catch (err) {
-        if (!(err instanceof CredentialUnreadableError)) throw err;
-        routeLog.warn(
-          { sub, errorChain: serializeChain(err) },
-          'stored credential unreadable; linking again',
-        );
-        existing = undefined;
-      }
-      if (existing !== undefined) return redirect(confirmation.returnUrl('linked'), clear);
+      const existing = await readStoredCredential(
+        sub,
+        'stored credential unreadable; linking again',
+      );
+      if (existing !== undefined) return redirect(hookReturn.linked, clear);
 
       // This redirect carries the backend flow cookie, and a response can carry only one
       // Set-Cookie (see `redirect`), so the helper cookie is not cleared here. Its code is already
       // spent, it expires within 10 minutes, and the next hook start replaces it.
       return await beginBackendLeg(
         { sub, clientId: undefined, scopes: [], claims: { ...confirmation.claims } },
-        confirmation.state,
+        hookReturn,
       );
     } catch (err) {
       const ref = randomBytes(4).toString('hex');

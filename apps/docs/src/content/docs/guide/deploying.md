@@ -282,7 +282,7 @@ The worker also lists `offline_access` in `scopes_supported`. Clients such as Cl
 
 A worker that has linking configured publishes a `link_url` (`https://tasks.<ORRERY_DOMAIN>/link/hook`) in its metadata, and Asterism then sends users there right after they consent, so they link during Connect. This needs Asterism with claims in its link redeem response, and an Orrery build on `@mahasamuha/asterism-verify` 0.5.0 or later.
 
-Asterism never follows a published link URL on its own. On a first approval, the preview shows it and approving stores it. On a server that is already approved, upgrading the worker makes the new `link_url` appear as a pending change on the server's page in Asterism's admin UI ("Link URL added"). Check that the address is your worker's, then accept it. Then choose the link policy on the same page:
+Asterism never follows a published link URL on its own. On a first approval, the preview shows it and approving stores it. On a server that is already approved, upgrading the worker makes the new `link_url` appear as a pending change on the server's page in Asterism's admin UI ("Link URL (where users are sent after consent to link an account) added"). Check that the address is your worker's, then accept it. Accepting means trusting the worker with the browser right after consent: it can redirect the user anywhere from `startLink`. Then choose the link policy on the same page:
 
 - `optional` (the default): if linking fails or the user cancels, Asterism offers "continue without linking". The tool call then returns the usual link, as before.
 - `required`: the user can only retry or cancel. This shapes the path through Asterism only; the module still answers an unlinked user with a link, because the outcome is not authenticated.

@@ -20,7 +20,7 @@ const SECRET_KEYS = [
   'oauthState',
   'state',
   'backendState',
-  'hookState',
+  'hookReturn',
   'flowId',
   'linkStateId',
   'cookie',
