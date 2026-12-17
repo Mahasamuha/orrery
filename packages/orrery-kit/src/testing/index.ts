@@ -7,7 +7,13 @@
  * @module @mahasamuha/orrery-kit/testing
  */
 export { createFakeVerifier } from './fake-verifier.js';
-export type { FakeVerifier, FakeVerifierOptions, IssueOptions } from './fake-verifier.js';
+export { FAKE_LINK_COOKIE } from './fake-verifier.js';
+export type {
+  ConfirmLinkOptions,
+  FakeVerifier,
+  FakeVerifierOptions,
+  IssueOptions,
+} from './fake-verifier.js';
 export { FakeCredentialStore } from './fake-credential-store.js';
 export type { CredentialStoreCall } from './fake-credential-store.js';
 export { FakeLinkStore } from './fake-link-store.js';

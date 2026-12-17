@@ -26,7 +26,7 @@ function makePrincipal(overrides: Partial<Principal> = {}): Principal {
 
 function fakeVerifier(impl: () => Promise<Principal>): Verifier & { verifyMock: Mock } {
   const verifyMock = vi.fn(impl);
-  return { verify: verifyMock, verifyMock };
+  return { verify: verifyMock, verifyMock } as unknown as Verifier & { verifyMock: Mock };
 }
 
 describe('toAccessToken', () => {

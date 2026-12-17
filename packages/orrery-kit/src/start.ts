@@ -62,7 +62,7 @@ export interface StartOptions {
    * on even without Valkey.
    */
   readonly linkStoreFor?: (moduleName: string) => LinkStore;
-  /** Verifier for the /link identity token (tests). Default: asterism-verify for the module's audience. */
+  /** Verifier for the /link identity token and /link/hook redeem (tests). Default: asterism-verify for the module's audience. */
   readonly linkVerifierFor?: (config: ModuleRuntimeConfig) => Verifier;
   /** Asterism OAuth client for /link (tests). Default: createAsterismClient({ issuer }). */
   readonly asterismClientFor?: (config: ModuleRuntimeConfig) => AsterismClient;
@@ -475,6 +475,7 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
         mcpPath,
         publicUrl,
         scopes: ms.loaded.module.scopes,
+        ...(ms.linkUrl !== undefined ? { linkUrl: ms.linkUrl } : {}),
         log: log.child({ module: ms.name }),
       });
       const registration: WorkerRegistration = {

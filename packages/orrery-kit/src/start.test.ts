@@ -130,7 +130,7 @@ function fakeVerifier(): Verifier {
         ? Promise.resolve(principal)
         : Promise.reject(new TokenValidationError('invalid_signature', ASTERISM_ERROR_TEXT)),
     ),
-  };
+  } as unknown as Verifier;
 }
 
 interface Setup {

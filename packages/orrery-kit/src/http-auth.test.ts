@@ -106,9 +106,10 @@ function wwwAuthenticate(headers: Record<string, string | string[] | undefined>)
 describe('real auth wiring (no auth override)', () => {
   // server.fetch() bypasses auth by design, so these go through a real listener.
   async function postWith(rejectWith: TokenValidationReason): Promise<HttpResponse> {
-    const verifier: Verifier = {
+    // Only `verify` is exercised on this path.
+    const verifier = {
       verify: () => Promise.reject(new TokenValidationError(rejectWith, `forced ${rejectWith}`)),
-    };
+    } as unknown as Verifier;
     vi.mocked(createVerifier).mockReturnValue(verifier);
     const port = await freePort();
     const ms = buildModuleServer(loadManifest(manifest), {

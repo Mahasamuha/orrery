@@ -286,6 +286,7 @@ export async function createHttpTestServer<B>(
     mcpPath,
     publicUrl,
     scopes: loaded.module.scopes,
+    ...(moduleServer.linkUrl !== undefined ? { linkUrl: moduleServer.linkUrl } : {}),
     log: opts.logger ?? logs.logger,
   });
 

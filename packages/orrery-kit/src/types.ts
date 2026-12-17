@@ -126,12 +126,23 @@ export type LinkFlow =
       readonly phase: 'backend';
       /** The Asterism `sub` that started the flow. */
       readonly sub: string;
-      /** Claims from the identity token (what Asterism releases to this resource). */
+      /** The claims Asterism releases to this resource (from the identity token, or the link redeem on the hook path). */
       readonly claims: Readonly<Record<string, unknown>>;
       /** OAuth `state` the kit generated for the backend leg; the callback's `state` must equal it. */
       readonly backendState: string;
       /** Whatever the module's startLink saved, for completeLink. */
       readonly scratch?: unknown;
+      /**
+       * Set when the flow was started by Asterism's link hook: the URLs that send the browser back
+       * to Asterism with each outcome. They carry the link-state JWT (a bearer value), so they are
+       * redacted from logs.
+       */
+      readonly hookReturn?: {
+        /** Where to send the browser when the link succeeded. */
+        readonly linked: string;
+        /** Where to send the browser when linking failed. */
+        readonly error: string;
+      };
     };
 
 /**
@@ -207,7 +218,8 @@ export interface ToolAnnotations {
 /** Passed to `OrreryModule.startLink`. */
 export interface LinkStartContext {
   /**
-   * `sub` from the link state; claims from the Asterism identity token. `clientId` is undefined
+   * `sub` from the link state; claims are what Asterism releases to this resource (from the identity
+   * token on the /link path, or the link redeem on the hook path). `clientId` is undefined
    * and `scopes` is empty: the identity token is scopeless by design.
    */
   readonly user: OrreryUser;

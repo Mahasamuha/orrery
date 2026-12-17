@@ -94,7 +94,7 @@ function goodVerifier(): Verifier {
       token === 'good'
         ? Promise.resolve(principal)
         : Promise.reject(new TokenValidationError('invalid_signature', 'bad')),
-  };
+  } as unknown as Verifier;
 }
 
 async function baseEnv(): Promise<{ env: Record<string, string>; port: number }> {
@@ -160,6 +160,31 @@ describe('startOrrery link defaults', () => {
     });
     expect(createAsterismClient).toHaveBeenCalledTimes(1);
     expect(createAsterismClient).toHaveBeenCalledWith({ issuer: ISSUER });
+  });
+});
+
+describe('startOrrery link_url', () => {
+  async function metadata(port: number): Promise<Record<string, unknown>> {
+    const res = await fetch(
+      `http://localhost:${String(port)}/.well-known/oauth-protected-resource/mcp`,
+    );
+    return (await res.json()) as Record<string, unknown>;
+  }
+
+  it('publishes the link hook when linking is configured', async () => {
+    vi.mocked(createVerifier).mockReturnValue(goodVerifier());
+    const { env, port } = await baseEnv();
+    await start({
+      ...options(manifestFor('alpha', true), env),
+      linkStoreFor: () => new FakeLinkStore(),
+    });
+    expect((await metadata(port))['link_url']).toBe(`http://localhost:${String(port)}/link/hook`);
+  });
+
+  it('omits it when linking is not configured', async () => {
+    const { env, port } = await baseEnv();
+    await start(options(manifestFor('alpha', true), env));
+    expect((await metadata(port))['link_url']).toBeUndefined();
   });
 });
 

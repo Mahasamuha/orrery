@@ -10,7 +10,7 @@ import { createAsterismAuth } from './auth/asterism.js';
 import { createToolHandler } from './boundary.js';
 import type { BoundaryDeps, BoundaryTool } from './boundary.js';
 import type { AsterismClient } from './link/asterism-client.js';
-import { createLinkRoutes, linkClientId } from './link/routes.js';
+import { createLinkRoutes, linkClientId, linkHookUrl } from './link/routes.js';
 import type { LoadedModule } from './manifest.js';
 import { createInvalidParamsMiddleware } from './middleware/invalid-params.js';
 import { createSafetyNetMiddleware } from './middleware/safety-net.js';
@@ -26,7 +26,7 @@ import type {
 export interface LinkDeps {
   /** Stores link states and flows. */
   readonly store: LinkStore;
-  /** Verifies the Asterism identity token from the /link round-trip (same trust as tool auth). */
+  /** Verifies the Asterism identity token from the /link round-trip and redeems link codes at /link/hook (same trust as tool auth). */
   readonly verifier: Verifier;
   /** Client for Asterism's OAuth endpoints (the identity step of the flow). */
   readonly asterism: AsterismClient;
@@ -66,6 +66,11 @@ export interface ModuleServer<B = unknown> {
   readonly loaded: LoadedModule<B>;
   /** The runtime config it was built with. */
   readonly config: ModuleRuntimeConfig;
+  /**
+   * The link hook URL to publish as `link_url` in the metadata: set only when linking is
+   * configured and the module implements `startLink`. Pass it to `listenModule` as `linkUrl`.
+   */
+  readonly linkUrl?: string;
 }
 
 const DEFAULT_VERSION = '0.0.0';
@@ -175,5 +180,15 @@ export function buildModuleServer<B>(
     );
   }
 
-  return { name: module.name, server, loaded, config };
+  const linkUrl =
+    deps.link !== undefined && module.startLink !== undefined
+      ? linkHookUrl(config.publicUrl)
+      : undefined;
+  return {
+    name: module.name,
+    server,
+    loaded,
+    config,
+    ...(linkUrl !== undefined ? { linkUrl } : {}),
+  };
 }

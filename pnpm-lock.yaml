@@ -82,8 +82,8 @@ importers:
   packages/orrery-kit:
     dependencies:
       '@mahasamuha/asterism-verify':
-        specifier: ^0.3.0
-        version: 0.3.0(express@5.3.0)
+        specifier: ^0.5.0
+        version: 0.5.0(express@5.3.0)
       '@mahasamuha/theme':
         specifier: ^0.2.0
         version: 0.2.0
@@ -673,8 +673,8 @@ packages:
   '@keyv/serialize@1.1.1':
     resolution: {integrity: sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA==}
 
-  '@mahasamuha/asterism-verify@0.3.0':
-    resolution: {integrity: sha512-5ger1B8djfKrVuM5PBTqdgY3oOpx4Zb8+3bo8Yp4ca1v9hPPidDDGGdjKGdYUa4c1A8lHCTHLM4zeiW4xXYZlg==}
+  '@mahasamuha/asterism-verify@0.5.0':
+    resolution: {integrity: sha512-VVffuLiw1HGeSdnlZcdlAzhsIYd71qkZX5zbGvgliKU5H+wjxvu0NIPMpq6Wu1zbCphVR0Shyu9Ym8epwdGqOw==}
     engines: {node: '>=22'}
     peerDependencies:
       express: ^5.2.1
@@ -3475,7 +3475,7 @@ snapshots:
 
   '@keyv/serialize@1.1.1': {}
 
-  '@mahasamuha/asterism-verify@0.3.0(express@5.3.0)':
+  '@mahasamuha/asterism-verify@0.5.0(express@5.3.0)':
     dependencies:
       jose: 6.3.0
     optionalDependencies:
