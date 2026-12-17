@@ -420,7 +420,7 @@ describe.skipIf(!process.env['ORRERY_IT_VALKEY_URL'])('Valkey integration', () =
             ? Promise.resolve(principal)
             : Promise.reject(new TokenValidationError('invalid_signature', 'bad token'));
         },
-      };
+      } as unknown as Verifier;
     }
 
     async function callTool(

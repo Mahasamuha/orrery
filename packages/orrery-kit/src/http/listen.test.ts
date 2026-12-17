@@ -42,6 +42,17 @@ class WhoTool extends OrreryTool<z.ZodObject<Record<string, never>>, object> {
 
 const manifest = defineModule({ module: FakeModule, tools: [WhoTool] });
 
+class LinkableModule extends FakeModule {
+  override startLink(): Promise<{ redirect: string }> {
+    return Promise.resolve({ redirect: 'https://backend.test/authorize' });
+  }
+  override completeLink(): Promise<{ secret: string }> {
+    return Promise.resolve({ secret: 's' });
+  }
+}
+
+const linkableManifest = defineModule({ module: LinkableModule, tools: [WhoTool] });
+
 let servers: HttpTestServer[] = [];
 
 async function start(opts: HttpTestServerOptions = {}): Promise<HttpTestServer> {
@@ -110,6 +121,44 @@ describe('listenModule through the front', () => {
       headers: { host: 'evil.example' },
     });
     expect(evil.status).toBe(400);
+  });
+
+  describe('link_url', () => {
+    const asterism: AsterismClient = {
+      authorizeUrl: () => Promise.resolve('https://asterism.test/authorize'),
+      exchangeCode: () => Promise.reject(new Error('not used')),
+    };
+
+    async function linkUrlOf(m: typeof manifest, opts: HttpTestServerOptions): Promise<unknown> {
+      const s = await createHttpTestServer(m, opts);
+      servers.push(s);
+      const challenge = await s.request({
+        method: 'POST',
+        path: '/mcp',
+        headers: mcpHeaders('ping', {}),
+        body: '{"jsonrpc":"2.0","id":1,"method":"ping"}',
+      });
+      const res = await s.request({
+        path: metadataPathFromChallenge(challenge.headers['www-authenticate']),
+      });
+      const meta = JSON.parse(res.body) as Record<string, unknown>;
+      expect(meta['asterism_scopes']).toBeDefined();
+      return meta['link_url'];
+    }
+
+    it('is published when linking is configured and the module implements startLink', async () => {
+      expect(await linkUrlOf(linkableManifest, { link: { asterism } })).toBe(
+        'https://orrery.test/link/hook',
+      );
+    });
+
+    it('is absent when linking is not configured', async () => {
+      expect(await linkUrlOf(linkableManifest, {})).toBeUndefined();
+    });
+
+    it('is absent when the module has no startLink', async () => {
+      expect(await linkUrlOf(manifest, { link: { asterism } })).toBeUndefined();
+    });
   });
 
   it('runs a tool call with a valid token', async () => {

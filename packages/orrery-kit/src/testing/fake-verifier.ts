@@ -1,5 +1,12 @@
 import { TokenValidationError } from '@mahasamuha/asterism-verify';
-import type { Principal, TokenValidationReason, Verifier } from '@mahasamuha/asterism-verify';
+import type {
+  LinkFinish,
+  LinkOutcome,
+  LinkState,
+  Principal,
+  TokenValidationReason,
+  Verifier,
+} from '@mahasamuha/asterism-verify';
 
 /** Options for {@link FakeVerifier.issue}. */
 export interface IssueOptions {
@@ -27,6 +34,19 @@ export interface FakeVerifierOptions {
   issuer?: string;
 }
 
+/** Options for {@link FakeVerifier.confirmLink}. */
+export interface ConfirmLinkOptions {
+  /** The one-time code the module's hook will present at `?code=`. */
+  code: string;
+  /** A state from {@link FakeVerifier.issueLinkState}; its `sub` and `jti` are what the redeem returns. */
+  state: string;
+  /** Claims Asterism's redeem returns for this user. Default: none. */
+  claims?: Record<string, unknown>;
+}
+
+/** Name of the cookie the fake `link.start` sets; `link.finish` needs it present (any value). */
+export const FAKE_LINK_COOKIE = 'fake-asterism-link';
+
 /**
  * In-memory stand-in for asterism-verify's Verifier. Pass it to
  * `createAsterismAuth({ ..., verifier })` for real-HTTP auth tests.
@@ -45,6 +65,14 @@ export interface FakeVerifier extends Verifier {
   failWith(reason: TokenValidationReason): void;
   /** Every token passed to verify(), in order. */
   readonly verifyCalls: readonly string[];
+  /** Returns a link-state string (the `?state=` Asterism's link hook receives) that `verifyLinkState` and `link.start` accept. */
+  issueLinkState(opts: { sub: string }): string;
+  /**
+   * Registers the confirmation a later `link.finish(code, cookie)` returns, as if the browser had
+   * come back from Asterism's confirm step. The code is single use; an unknown or spent code, or
+   * a missing {@link FAKE_LINK_COOKIE} cookie, fails with `link_confirmation_failed`.
+   */
+  confirmLink(opts: ConfirmLinkOptions): void;
 }
 
 interface Issued {
@@ -59,9 +87,82 @@ export function createFakeVerifier(expected: FakeVerifierOptions = {}): FakeVeri
   const verifyCalls: string[] = [];
   let nextFailure: TokenValidationReason | undefined;
   let counter = 0;
+  const linkStates = new Map<string, LinkState>();
+  const confirmations = new Map<string, { state: string; claims: Record<string, unknown> }>();
+  const base = (expected.issuer ?? 'https://asterism.test').replace(/\/+$/, '');
+  const cookieAttributes = 'Path=/; HttpOnly; SameSite=Lax';
+  const clearCookie = `${FAKE_LINK_COOKIE}=; ${cookieAttributes}; Max-Age=0`;
+
+  function verifyLinkState(state: string): Promise<LinkState> {
+    const known = linkStates.get(state);
+    if (known === undefined) {
+      return Promise.reject(
+        new TokenValidationError('invalid_link_state', 'fake verifier: unknown link state'),
+      );
+    }
+    return Promise.resolve({ ...known });
+  }
 
   return {
     verifyCalls,
+    verifyLinkState,
+    link: {
+      clearCookie,
+      async start(state) {
+        await verifyLinkState(state);
+        const params = new URLSearchParams({
+          state,
+          code_challenge: 'fake-challenge',
+          code_challenge_method: 'S256',
+        });
+        return {
+          redirectTo: `${base}/oauth/link/confirm?${params.toString()}`,
+          cookie: `${FAKE_LINK_COOKIE}=1; ${cookieAttributes}; Max-Age=600`,
+        };
+      },
+      async finish(code, cookieHeader): Promise<LinkFinish> {
+        const hasCookie = (cookieHeader ?? '')
+          .split(';')
+          .some((part) => part.trim().startsWith(`${FAKE_LINK_COOKIE}=`));
+        const confirmation = hasCookie ? confirmations.get(code) : undefined;
+        if (confirmation === undefined) {
+          throw new TokenValidationError(
+            'link_confirmation_failed',
+            'fake verifier: link code unknown, spent, or cookie missing',
+          );
+        }
+        confirmations.delete(code);
+        const { state, claims } = confirmation;
+        const { sub, jti } = await verifyLinkState(state);
+        return {
+          sub,
+          jti,
+          state,
+          claims: { ...claims },
+          returnUrl(outcome: LinkOutcome, errorDescription?: string) {
+            const params = new URLSearchParams({ state, outcome });
+            if (errorDescription !== undefined) params.set('error_description', errorDescription);
+            return `${base}/oauth/link/return?${params.toString()}`;
+          },
+          clearCookie,
+        };
+      },
+    },
+    issueLinkState(opts) {
+      counter += 1;
+      const state = `fake-link-state-${String(counter)}`;
+      linkStates.set(state, {
+        sub: opts.sub,
+        jti: `fake-jti-${String(counter)}`,
+        expiresAt: new Date(Date.now() + 600_000),
+      });
+      return state;
+    },
+    confirmLink(opts) {
+      if (!linkStates.has(opts.state))
+        throw new Error('confirmLink: state was not issued by this verifier');
+      confirmations.set(opts.code, { state: opts.state, claims: { ...opts.claims } });
+    },
     issue(opts) {
       counter += 1;
       const token = `fake-token-${String(counter)}`;

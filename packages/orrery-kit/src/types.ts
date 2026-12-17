@@ -132,6 +132,11 @@ export type LinkFlow =
       readonly backendState: string;
       /** Whatever the module's startLink saved, for completeLink. */
       readonly scratch?: unknown;
+      /**
+       * Set when the flow was started by Asterism's link hook: the link-state JWT to hand back to
+       * Asterism's `/oauth/link/return`. A bearer value, so it is redacted from logs.
+       */
+      readonly hookState?: string;
     };
 
 /**

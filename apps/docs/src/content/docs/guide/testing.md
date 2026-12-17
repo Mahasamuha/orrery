@@ -89,6 +89,8 @@ ref.server = server;
 
 With linking on, link-required errors carry real `/link?s=<id>` URLs over the same store. Drive the flow with `server.request` (set `host`, `cookie` and `content-type` as needed); the kit's own `link-http.test.ts` is the reference.
 
+To exercise the link hook, drive `/link/hook` with the harness's fake verifier (`server.verifier`): `issueLinkState({ sub })` makes a state that `GET /link/hook?state=` accepts, and `confirmLink({ code, state, claims })` registers what Asterism's redeem returns for `GET /link/hook?code=` (send `cookie: ${FAKE_LINK_COOKIE}=1`, as the start leg would have set). Unknown or reused codes fail with a 400, like a real redeem failure. The kit's `link-http.test.ts` has the end-to-end example.
+
 ## Fakes
 
 | Fake                       | What it is                                                                                                                                                                                                                            |

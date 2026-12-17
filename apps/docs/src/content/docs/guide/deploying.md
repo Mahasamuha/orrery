@@ -278,11 +278,22 @@ The worker publishes each scope's name and description in its metadata (`asteris
 
 The worker also lists `offline_access` in `scopes_supported`. Clients such as Claude.ai request exactly what is listed, so listing it is what gets them a refresh token and keeps them connected. Asterism treats it as a hint only; it does not appear among the scopes.
 
+### Accept the link URL in Asterism
+
+A worker that has linking configured publishes a `link_url` (`https://tasks.<ORRERY_DOMAIN>/link/hook`) in its metadata, and Asterism then sends users there right after they consent, so they link during Connect. This needs Asterism with claims in its link redeem response, and an Orrery build on `@mahasamuha/asterism-verify` 0.5.0 or later.
+
+Asterism never follows a published link URL on its own. On a first approval, the preview shows it and approving stores it. On a server that is already approved, upgrading the worker makes the new `link_url` appear as a pending change on the server's page in Asterism's admin UI ("Link URL added"). Check that the address is your worker's, then accept it. Then choose the link policy on the same page:
+
+- `optional` (the default): if linking fails or the user cancels, Asterism offers "continue without linking". The tool call then returns the usual link, as before.
+- `required`: the user can only retry or cancel. This shapes the path through Asterism only; the module still answers an unlinked user with a link, because the outcome is not authenticated.
+
+Before accepting, make sure the claim your identity binding reads is still released to the server (`--release-claims`, above): the hook path takes its claims from Asterism's redeem response, which carries what is released, not from an identity token.
+
 ## Connect a client
 
 Add the connector URL in your MCP client. In Claude: Settings, Connectors, Add custom connector, URL `https://tasks.<ORRERY_DOMAIN>/mcp` (or your client's equivalent). The client signs in at Asterism and asks the user to consent.
 
-The first tool call has no stored credential, so it returns a link to `https://tasks.<ORRERY_DOMAIN>/link?s=<id>`. The user:
+With the link URL accepted, the client's first connection sends the user to Vikunja's sign-in straight after consent, and tool calls work from the first call. Without it (or if the user skipped linking), the first tool call has no stored credential, so it returns a link to `https://tasks.<ORRERY_DOMAIN>/link?s=<id>`. The user:
 
 1. Opens the link and sees "Link your Vikunja account to Orrery tasks" with a Continue button.
 2. Signs in at Asterism (a session there may skip the password prompt).

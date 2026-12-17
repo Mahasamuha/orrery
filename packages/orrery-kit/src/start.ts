@@ -475,6 +475,7 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
         mcpPath,
         publicUrl,
         scopes: ms.loaded.module.scopes,
+        ...(ms.linkUrl !== undefined ? { linkUrl: ms.linkUrl } : {}),
         log: log.child({ module: ms.name }),
       });
       const registration: WorkerRegistration = {

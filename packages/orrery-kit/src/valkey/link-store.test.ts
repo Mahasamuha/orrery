@@ -141,19 +141,21 @@ describe('link flow', () => {
     scratch: { verifier: 'x' },
   };
 
-  it.each([identity, backend, { ...backend, scratch: undefined }])(
-    'round trips and is single use: %j',
-    async (flow) => {
-      const { store, setCalls } = make();
-      const id = await store.createFlow(flow);
-      expect(setCalls[0]).toMatchObject({
-        key: `tasks:linkflow:${id}`,
-        opts: { pxMs: 2000, nx: true },
-      });
-      expect(await store.consumeFlow(id)).toEqual(flow);
-      expect(await store.consumeFlow(id)).toBeUndefined();
-    },
-  );
+  it.each([
+    identity,
+    backend,
+    { ...backend, scratch: undefined },
+    { ...backend, hookState: 'link.state.jwt' },
+  ])('round trips and is single use: %j', async (flow) => {
+    const { store, setCalls } = make();
+    const id = await store.createFlow(flow);
+    expect(setCalls[0]).toMatchObject({
+      key: `tasks:linkflow:${id}`,
+      opts: { pxMs: 2000, nx: true },
+    });
+    expect(await store.consumeFlow(id)).toEqual(flow);
+    expect(await store.consumeFlow(id)).toBeUndefined();
+  });
 
   it('retries once on collision then throws', async () => {
     const ids = [ID_A, ID_A, ID_B];
@@ -184,6 +186,14 @@ describe('link flow', () => {
     [
       'backend non-string backendState',
       { v: 1, phase: 'backend', sub: 's', backendState: 1, claims: {} },
+    ],
+    [
+      'backend non-string hookState',
+      { v: 1, phase: 'backend', sub: 's', backendState: 'b', claims: {}, hookState: 1 },
+    ],
+    [
+      'backend empty hookState',
+      { v: 1, phase: 'backend', sub: 's', backendState: 'b', claims: {}, hookState: '' },
     ],
     ['sub missing', { v: 1, phase: 'backend', backendState: 'b', claims: {} }],
   ])('throws on stored flow: %s', async (_name, record) => {

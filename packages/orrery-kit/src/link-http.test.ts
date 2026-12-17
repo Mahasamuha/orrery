@@ -3,7 +3,12 @@ import { z } from 'zod';
 import type { AsterismClient } from './link/asterism-client.js';
 import { defineModule } from './manifest.js';
 import { OrreryModule } from './module.js';
-import { FakeCredentialStore, FakeLinkStore, createHttpTestServer } from './testing/index.js';
+import {
+  FAKE_LINK_COOKIE,
+  FakeCredentialStore,
+  FakeLinkStore,
+  createHttpTestServer,
+} from './testing/index.js';
 import type { HttpResponse, HttpTestServer } from './testing/index.js';
 import { rawRequest } from './testing/http-test-server.js';
 import { OrreryTool } from './tool.js';
@@ -20,6 +25,9 @@ const ORIGIN = 'https://orrery.test';
 const SUB = 'user-1';
 
 const builtWith: string[] = [];
+const seenClaims: Record<string, unknown>[] = [];
+/** When set, completeLink fails unless the hook delivered this claim (a stand-in for identity binding). */
+let requiredClaim: string | undefined;
 
 class LinkModule extends OrreryModule<{ whoami(): string }> {
   readonly name = 'fake';
@@ -33,6 +41,7 @@ class LinkModule extends OrreryModule<{ whoami(): string }> {
   }
 
   override startLink(ctx: LinkStartContext): Promise<LinkStep> {
+    seenClaims.push({ ...ctx.user.claims });
     ctx.saveScratch({ nonce: 'n-1' });
     return Promise.resolve({
       redirect: `https://backend.test/authorize?state=${encodeURIComponent(ctx.state)}&redirect_uri=${encodeURIComponent(ctx.callbackUrl)}`,
@@ -41,6 +50,9 @@ class LinkModule extends OrreryModule<{ whoami(): string }> {
 
   override completeLink(ctx: LinkCompleteContext): Promise<BackendCredential> {
     const code = ctx.params.get('code');
+    if (requiredClaim !== undefined && typeof ctx.user.claims[requiredClaim] !== 'string') {
+      return Promise.reject(new Error('identity binding: claim missing'));
+    }
     if (code === null || (ctx.scratch as { nonce?: string } | undefined)?.nonce !== 'n-1') {
       return Promise.reject(new Error('bad callback'));
     }
@@ -100,6 +112,8 @@ afterEach(async () => {
   await harness?.server.close();
   harness = undefined;
   builtWith.length = 0;
+  seenClaims.length = 0;
+  requiredClaim = undefined;
 });
 
 function req(h: Harness, opts: Parameters<typeof rawRequest>[2]): Promise<HttpResponse> {
@@ -302,5 +316,75 @@ describe('/link over HTTP', () => {
     } finally {
       await server.close();
     }
+  });
+});
+
+describe('/link/hook over HTTP', () => {
+  const hookCookie = { cookie: `${FAKE_LINK_COOKIE}=1` };
+
+  /** Asterism sends the browser to the hook, bounces it through confirm, and it comes back with a code. */
+  async function throughHook(h: Harness, claims: Record<string, unknown>) {
+    const state = h.server.verifier.issueLinkState({ sub: SUB });
+    const start = await req(h, { path: `/link/hook?state=${state}` });
+    h.server.verifier.confirmLink({ code: 'hook-code', state, claims });
+    const finish = await req(h, { path: '/link/hook?code=hook-code', headers: hookCookie });
+    return { state, start, finish };
+  }
+
+  it('links through the hook and returns to Asterism as linked', async () => {
+    const h = await setup();
+    const { state, start, finish } = await throughHook(h, { uid: 'u-1' });
+
+    expect(start.status).toBe(303);
+    expect(new URL(header(start, 'location')).pathname).toBe('/oauth/link/confirm');
+    expect(finish.status).toBe(303);
+    expect(new URL(header(finish, 'location')).origin).toBe('https://backend.test');
+    expect(seenClaims).toEqual([{ uid: 'u-1' }]);
+
+    const backendState = new URL(header(finish, 'location')).searchParams.get('state') ?? '';
+    const flowCookie = cookieFrom(finish);
+    const done = await req(h, {
+      path: `/link/callback/backend?code=abc&state=${backendState}`,
+      headers: { cookie: flowCookie },
+    });
+    expect(done.status).toBe(303);
+    expect(header(done, 'location')).toBe(
+      `https://asterism.test/oauth/link/return?${new URLSearchParams({ state, outcome: 'linked' }).toString()}`,
+    );
+    expect(await h.credentials.get(SUB)).toEqual({ secret: 'token-for-abc' });
+
+    // Connecting again: already linked, straight back with no backend round-trip.
+    const state2 = h.server.verifier.issueLinkState({ sub: SUB });
+    await req(h, { path: `/link/hook?state=${state2}` });
+    h.server.verifier.confirmLink({ code: 'hook-code-2', state: state2 });
+    const again = await req(h, { path: '/link/hook?code=hook-code-2', headers: hookCookie });
+    expect(header(again, 'location')).toContain('/oauth/link/return');
+    expect(header(again, 'location')).toContain('outcome=linked');
+    expect(seenClaims).toHaveLength(1);
+  });
+
+  it('reports an identity-binding failure (claim missing) as an error outcome', async () => {
+    const h = await setup();
+    requiredClaim = 'uid';
+    const { state, finish } = await throughHook(h, {});
+    const backendState = new URL(header(finish, 'location')).searchParams.get('state') ?? '';
+    const flowCookie = cookieFrom(finish);
+    const done = await req(h, {
+      path: `/link/callback/backend?code=abc&state=${backendState}`,
+      headers: { cookie: flowCookie },
+    });
+    expect(done.status).toBe(303);
+    expect(header(done, 'location')).toBe(
+      `https://asterism.test/oauth/link/return?${new URLSearchParams({ state, outcome: 'error', error_description: 'link_failed' }).toString()}`,
+    );
+    expect(await h.credentials.get(SUB)).toBeUndefined();
+  });
+
+  it('rejects a hook arrival that cannot be confirmed', async () => {
+    const h = await setup();
+    const res = await req(h, { path: '/link/hook?code=forged', headers: hookCookie });
+    expect(res.status).toBe(400);
+    expect(res.body).toContain('Start again from your assistant');
+    expect(h.store.flowCount).toBe(0);
   });
 });
