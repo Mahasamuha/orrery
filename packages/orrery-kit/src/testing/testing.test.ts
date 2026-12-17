@@ -315,6 +315,55 @@ describe('createFakeVerifier actors', () => {
   });
 });
 
+describe('createFakeVerifier check order', () => {
+  const expected = { audience: 'https://x.test/mcp', issuer: 'https://asterism.test' };
+
+  it('reports expiry before a foreign actor', async () => {
+    const v = createFakeVerifier(expected);
+    const token = v.issue({ sub: 'u', actor: 'other', expiresInSeconds: -1 });
+    await expect(v.verify(token)).rejects.toMatchObject({ reason: 'expired' });
+  });
+
+  it('reports a wrong audience before a foreign actor', async () => {
+    const v = createFakeVerifier(expected);
+    const token = v.issue({ sub: 'u', actor: 'other', audience: 'https://evil.test/mcp' });
+    await expect(v.verify(token)).rejects.toMatchObject({ reason: 'invalid_audience' });
+  });
+});
+
+describe('FakeVerifier.withAllowedActors', () => {
+  it('accepts the actor only on the derived verifier', async () => {
+    const parent = createFakeVerifier();
+    const child = parent.withAllowedActors(['console']);
+    const token = parent.issue({ sub: 'u', actor: 'console' });
+    await expect(parent.verify(token)).rejects.toMatchObject({ reason: 'actor_not_allowed' });
+    expect((await child.verify(token)).actor).toEqual({ sub: 'console' });
+    const other = parent.issue({ sub: 'u', actor: 'other' });
+    await expect(child.verify(other)).rejects.toMatchObject({ reason: 'actor_not_allowed' });
+  });
+
+  it('replaces, not extends, the parent allowedActors', async () => {
+    const parent = createFakeVerifier({ allowedActors: ['a'] });
+    const child = parent.withAllowedActors(['b']);
+    await expect(child.verify(parent.issue({ sub: 'u', actor: 'a' }))).rejects.toMatchObject({
+      reason: 'actor_not_allowed',
+    });
+    await expect(parent.verify(parent.issue({ sub: 'u', actor: 'a' }))).resolves.toBeDefined();
+  });
+
+  it('shares the registry, revocations, forced failures and call log with the parent', async () => {
+    const parent = createFakeVerifier();
+    const child = parent.withAllowedActors(['console']);
+    const token = parent.issue({ sub: 'u', actor: 'console' });
+    await child.verify(token);
+    expect(parent.verifyCalls).toEqual([token]);
+    parent.failWith('expired');
+    await expect(child.verify(token)).rejects.toMatchObject({ reason: 'expired' });
+    parent.revoke(token);
+    await expect(child.verify(token)).rejects.toMatchObject({ reason: 'invalid_signature' });
+  });
+});
+
 describe('FakeLinkIssuer', () => {
   it('encodes the sub and records issued URLs', async () => {
     const s = new FakeLinkIssuer('https://x.test/l');

@@ -42,7 +42,8 @@ export interface HttpTestServerOptions {
   };
   /**
    * Serves the /account routes for a console with this client id (see `consoleClientId`). The
-   * harness's fake verifier then accepts delegated tokens from it: mint one with
+   * account routes then accept delegated tokens from it (and only they do: /mcp and /link reject
+   * any actor, as in production): mint one with
    * `server.issue({ sub, scopes: ['account'], actor: consoleClientId })`. Without it nothing is
    * registered at /account.
    */
@@ -259,7 +260,6 @@ export async function createHttpTestServer<B>(
   const verifier = createFakeVerifier({
     audience: config.audience,
     issuer,
-    ...(opts.account !== undefined ? { allowedActors: [opts.account.consoleClientId] } : {}),
   });
   const linkStore = opts.link === undefined ? undefined : (opts.link.store ?? new FakeLinkStore());
   // With linking on, issue real /link URLs over the same store the routes read.
@@ -286,7 +286,12 @@ export async function createHttpTestServer<B>(
         }
       : {}),
     ...(opts.account !== undefined
-      ? { account: { verifier, consoleClientId: opts.account.consoleClientId } }
+      ? {
+          account: {
+            verifier: verifier.withAllowedActors([opts.account.consoleClientId]),
+            consoleClientId: opts.account.consoleClientId,
+          },
+        }
       : {}),
     auth: createAsterismAuth({
       issuer,

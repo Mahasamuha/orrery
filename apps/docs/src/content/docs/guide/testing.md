@@ -64,12 +64,12 @@ await server.close();
 
 The returned server has `url`, `port`, `publicHost`, `verifier`, `credentials`, `linkIssuer`, `linkStore`, `logs`, and:
 
-- `issue({ sub, scopes?, clientId?, claims?, expiresInSeconds?, audience?, issuer? })`: a token for the module's audience and issuer. Pass `audience` or `issuer` to mint a wrong one.
+- `issue({ sub, scopes?, clientId?, claims?, expiresInSeconds?, actor?, audience?, issuer? })`: a token for the module's audience and issuer. Pass `audience` or `issuer` to mint a wrong one, or `actor` for a delegated token (see below).
 - `callTool(name, args, { token, headers })`: returns the HTTP response plus `outcome` (the parsed `ToolOutcome`, `undefined` when the body is not JSON-RPC, as for a 401 or 403).
 - `request({ method, path, headers, body })`: a raw request. The `Host` header defaults to the public hostname (the test URL is `127.0.0.1`), and you can override `host` and `origin`.
 - `close()`.
 
-The default public URL is `https://orrery.test`; override it with `config.publicUrl`. Other options: `credentials`, `linkIssuer`, `logger`, `settings`, `issuer` (default `https://asterism.test`), `config`.
+The default public URL is `https://orrery.test`; override it with `config.publicUrl`. Other options: `credentials`, `linkIssuer`, `logger`, `settings`, `issuer` (default `https://asterism.test`), `config`, `account`.
 
 ### Linking in HTTP tests
 
@@ -91,16 +91,32 @@ With linking on, link-required errors carry real `/link?s=<id>` URLs over the sa
 
 To exercise the link hook, drive `/link/hook` with the harness's fake verifier (`server.verifier`): `issueLinkState({ sub })` makes a state that `GET /link/hook?state=` accepts, and `confirmLink({ code, state, claims })` registers what Asterism's redeem returns for `GET /link/hook?code=` (send `cookie: ${FAKE_LINK_COOKIE}=1`, as the start leg would have set). Unknown or reused codes fail with a 400, like a real redeem failure. The kit's `link-http.test.ts` has the end-to-end example.
 
+### Account routes in HTTP tests
+
+With `account: { consoleClientId }` the server also serves the `/account` routes for a console whose OAuth client id is `consoleClientId`. Those routes take a delegated token whose `actor` is the console; mint one with `issue({ actor })`. As in production, only the account routes accept a delegated token: `/mcp` and `/link` reject any token that carries an actor.
+
+```ts
+const consoleClientId = 'https://console.test/client.json';
+const server = await createHttpTestServer(manifest, { settings, account: { consoleClientId } });
+const token = server.issue({ sub: 'alice', scopes: ['account'], actor: consoleClientId });
+
+const status = await server.request({
+  path: '/account/link',
+  headers: { authorization: `Bearer ${token}` },
+});
+const viaMcp = await server.callTool('list_projects', {}, { token }); // 401: delegated tokens are not valid at /mcp
+```
+
 ## Fakes
 
-| Fake                       | What it is                                                                                                                                                                                                                            |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `FakeCredentialStore`      | Map-backed `CredentialStore`. `seed(sub, credential)` pre-links a user without recording a call; `calls` lists every `get`/`put`/`delete`; `failNextWith(err)` makes the next operation reject.                                       |
-| `FakeLinkIssuer`           | Deterministic `LinkIssuer`: `https://link.test/link?state=fake-<sub>` (base URL is a constructor argument). `issued` lists every URL.                                                                                                 |
-| `FakeLinkStore`            | Map-backed `LinkStore` with the real single-use semantics and a JSON round trip, as in Valkey. `failNextWith`, `stateCount`, `flowCount`, `inspectFlow(id)`, `flowIds()`.                                                             |
-| `createFakeVerifier(opts)` | In-memory token `Verifier`. `issue`, `revoke(token)`, `failWith(reason)` (next `verify` throws that reason), `verifyCalls`. Approximates the real verifier's outcomes, not its checks (no `nbf`/`iat`/`typ`, accepts an empty `sub`). |
-| `fakeBackend<T>(impl)`     | A backend double from a partial implementation. Calls to stubbed methods are recorded in `.calls`; calling an unstubbed method throws `fakeBackend: "<name>" is not stubbed`.                                                         |
-| `createCapturingLogger()`  | An `OrreryLogger` that records entries (`level`, `msg`, `fields` with `child` bindings merged in). `dump()` returns JSON lines, handy for "must not contain X" assertions.                                                            |
+| Fake                       | What it is                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FakeCredentialStore`      | Map-backed `CredentialStore`. `seed(sub, credential)` pre-links a user without recording a call; `calls` lists every `get`/`put`/`delete`; `failNextWith(err)` makes the next operation reject.                                                                                                                                                                                                                                                            |
+| `FakeLinkIssuer`           | Deterministic `LinkIssuer`: `https://link.test/link?state=fake-<sub>` (base URL is a constructor argument). `issued` lists every URL.                                                                                                                                                                                                                                                                                                                      |
+| `FakeLinkStore`            | Map-backed `LinkStore` with the real single-use semantics and a JSON round trip, as in Valkey. `failNextWith`, `stateCount`, `flowCount`, `inspectFlow(id)`, `flowIds()`.                                                                                                                                                                                                                                                                                  |
+| `createFakeVerifier(opts)` | In-memory token `Verifier`. `issue`, `revoke(token)`, `failWith(reason)` (next `verify` throws that reason), `verifyCalls`, `withAllowedActors(actors)` (a verifier sharing the same tokens, revocations and call log that accepts those actors instead; this is how the harness gives only the account routes the console as an allowed actor). Approximates the real verifier's outcomes, not its checks (no `nbf`/`iat`/`typ`, accepts an empty `sub`). |
+| `fakeBackend<T>(impl)`     | A backend double from a partial implementation. Calls to stubbed methods are recorded in `.calls`; calling an unstubbed method throws `fakeBackend: "<name>" is not stubbed`.                                                                                                                                                                                                                                                                              |
+| `createCapturingLogger()`  | An `OrreryLogger` that records entries (`level`, `msg`, `fields` with `child` bindings merged in). `dump()` returns JSON lines, handy for "must not contain X" assertions.                                                                                                                                                                                                                                                                                 |
 
 ## Unit-test patterns
 

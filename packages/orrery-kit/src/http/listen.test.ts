@@ -237,6 +237,17 @@ describe('listenModule through the front', () => {
       expect(res.status).toBe(403);
     });
 
+    it('refuses a console-delegated token at /mcp, as production does', async () => {
+      const s = await start({ account: { consoleClientId: consoleId } });
+      const token = s.issue({ sub: 'u1', scopes: ['fake.read'], actor: consoleId });
+      const res = await s.callTool('who', {}, { token });
+      expect(res.status).toBe(401);
+      expect(res.outcome).toMatchObject({
+        kind: 'protocol-error',
+        raw: { error: 'invalid_token' },
+      });
+    });
+
     it('refuses a delegated token from another actor', async () => {
       const s = await start({ account: { consoleClientId: consoleId } });
       const token = s.issue({ sub: 'u1', scopes: ['account'], actor: 'https://evil.test/c.json' });

@@ -1,6 +1,7 @@
 import { createServer } from 'node:net';
-import { TokenValidationError } from '@mahasamuha/asterism-verify';
+import { TokenValidationError, createVerifier } from '@mahasamuha/asterism-verify';
 import type { Principal, Verifier } from '@mahasamuha/asterism-verify';
+import type * as AsterismVerify from '@mahasamuha/asterism-verify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { createAsterismAuth } from './auth/asterism.js';
@@ -25,6 +26,12 @@ import type {
   WorkerRegistration,
   WorkerRegistry,
 } from './types.js';
+
+// Passthrough spy: lets a test see which options start (and the auth it builds) hand to createVerifier.
+vi.mock('@mahasamuha/asterism-verify', async (importOriginal) => {
+  const actual = await importOriginal<typeof AsterismVerify>();
+  return { ...actual, createVerifier: vi.fn(actual.createVerifier) };
+});
 
 const ASTERISM_ERROR_TEXT = 'asterism-internal: signature mismatch for kid abc';
 
@@ -741,6 +748,12 @@ describe('startOrrery Valkey ports', () => {
       delete: () => Promise.resolve(),
     });
 
+    const fetchMetadata = async (port: number): Promise<Record<string, unknown>> => {
+      const res = await fetch(`${baseUrl(port)}/.well-known/oauth-protected-resource/mcp`);
+      expect(res.status).toBe(200);
+      return (await res.json()) as Record<string, unknown>;
+    };
+
     it('serves /account/link, using the Valkey credential store of the module', async () => {
       const { env, ports } = await setup(['alpha']);
       const opts = baseOptions([makeManifest('alpha')], {
@@ -759,6 +772,10 @@ describe('startOrrery Valkey ports', () => {
       });
       expect(res.status).toBe(200);
       expect(await res.json()).toMatchObject({ linked: true, label: 'ALPHA' });
+      const meta = await fetchMetadata(ports['alpha'] ?? 0);
+      expect(meta['orrery_account_endpoint']).toBe(`${baseUrl(ports['alpha'] ?? 0)}/account/link`);
+      expect(JSON.stringify(meta['asterism_scopes'])).toContain('"account"');
+      expect(meta['scopes_supported']).not.toContain('account');
       expect(opts.warn).not.toHaveBeenCalledWith(
         expect.anything(),
         expect.stringContaining('account routes are off'),
@@ -797,6 +814,45 @@ describe('startOrrery Valkey ports', () => {
         headers: { authorization: 'Bearer anything' },
       });
       expect(res.status).toBe(404);
+      const meta = await fetchMetadata(ports['alpha'] ?? 0);
+      expect(meta).not.toHaveProperty('orrery_account_endpoint');
+      expect(JSON.stringify(meta['asterism_scopes'])).not.toContain('"account"');
+    });
+
+    it('builds one account verifier per module, pinned to the console as the only allowed actor', async () => {
+      const { env, ports } = await setup(['alpha', 'beta']);
+      const opts = baseOptions([makeManifest('alpha'), makeManifest('beta')], {
+        ...env,
+        ORRERY_CONSOLE_URL: 'https://console.test/some/path',
+        ORRERY_ALPHA__AUDIENCE: 'https://alpha.test/mcp',
+        ORRERY_BETA__AUDIENCE: 'https://beta.test/mcp',
+      });
+      // No authFor and no accountVerifierFor: production wiring builds every verifier itself.
+      const { authFor: _authFor, ...rest } = opts;
+      vi.mocked(createVerifier).mockClear();
+      await start({ ...rest, credentialStoreFor: storeOverride });
+      expect(Object.keys(ports)).toHaveLength(2);
+
+      const calls = vi.mocked(createVerifier).mock.calls.map(([o]) => o);
+      const issuer = 'https://asterism.example.test';
+      const withActors = calls.filter((o) => 'allowedActors' in o);
+      expect(withActors).toHaveLength(2);
+      expect(withActors).toContainEqual({
+        issuer,
+        audience: 'https://alpha.test/mcp',
+        allowedActors: ['https://console.test/client.json'],
+      });
+      expect(withActors).toContainEqual({
+        issuer,
+        audience: 'https://beta.test/mcp',
+        allowedActors: ['https://console.test/client.json'],
+      });
+      // The MCP verifiers must not accept delegated (actor) tokens.
+      const mcp = calls.filter((o) => !('allowedActors' in o));
+      expect(mcp.map((o) => o.audience).sort()).toEqual([
+        'https://alpha.test/mcp',
+        'https://beta.test/mcp',
+      ]);
     });
 
     it('registers nothing when ORRERY_CONSOLE_URL is unset', async () => {
@@ -805,6 +861,9 @@ describe('startOrrery Valkey ports', () => {
       await start({ ...opts, credentialStoreFor: storeOverride });
       const res = await fetch(`${baseUrl(ports['alpha'] ?? 0)}/account/link`);
       expect(res.status).toBe(404);
+      const meta = await fetchMetadata(ports['alpha'] ?? 0);
+      expect(meta).not.toHaveProperty('orrery_account_endpoint');
+      expect(JSON.stringify(meta['asterism_scopes'])).not.toContain('"account"');
     });
   });
 
