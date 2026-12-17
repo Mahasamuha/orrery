@@ -54,6 +54,14 @@ Output timestamps are ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ssZ`); inputs accept `Z` o
   tokens stop working when their TTL runs out; users can delete them sooner under Vikunja's
   settings → API tokens.
 
+## Unlinking
+
+The Orrery console can show and remove a user's link (kit account API). The stored credential
+carries the Vikunja username, shown as "Vikunja account <username>"; links made before it was
+recorded show "Vikunja account". The module has no `revoke` hook: a Vikunja API token cannot delete
+tokens. Unlinking makes Orrery forget the token, but the token itself stays valid until it expires.
+To cut access sooner, delete the "Orrery Tasks" token in Vikunja's settings → API tokens.
+
 ## Testing
 
 - Unit tests (mocked): `pnpm exec vitest run --project tasks`

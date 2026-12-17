@@ -431,7 +431,7 @@ describe('completeLink', () => {
     stubVikunja();
     const cred = await configured(bound).completeLink(ctx({ mahasamuha_uid: UID }));
     expect(cred.secret).toBe(NEW_TOKEN);
-    expect(cred.metadata).toEqual({ tokenId: 100, vikunjaUserId: 7 });
+    expect(cred.metadata).toEqual({ tokenId: 100, vikunjaUserId: 7, vikunjaUsername: 'p' });
   });
 
   it('rejects when the identity claim does not match', async () => {
@@ -457,6 +457,28 @@ describe('completeLink', () => {
     const days = ((cred.expiresAt?.getTime() ?? 0) - before) / 86_400_000;
     expect(days).toBeGreaterThan(29.9);
     expect(days).toBeLessThan(30.1);
+  });
+});
+
+describe('describeLink', () => {
+  const cred = (metadata?: Record<string, unknown>) => ({
+    secret: 's',
+    ...(metadata && { metadata }),
+  });
+
+  it('names the Vikunja username', () => {
+    expect(configured().describeLink(cred({ tokenId: 1, vikunjaUsername: 'alice' }))).toBe(
+      'Vikunja account alice',
+    );
+  });
+
+  it.each([
+    ['no metadata', undefined],
+    ['no username (credential stored before it was recorded)', { tokenId: 1 }],
+    ['an empty username', { vikunjaUsername: '' }],
+    ['a non-string username', { vikunjaUsername: 42 }],
+  ])('falls back to the generic label with %s', (_name, metadata) => {
+    expect(configured().describeLink(cred(metadata))).toBe('Vikunja account');
   });
 });
 

@@ -165,7 +165,7 @@ describe('completeVikunjaLink', () => {
     expect(cred).toEqual({
       secret: NEW_TOKEN,
       expiresAt: new Date('2027-01-09T00:00:00.000Z'),
-      metadata: { tokenId: 100, vikunjaUserId: 7 },
+      metadata: { tokenId: 100, vikunjaUserId: 7, vikunjaUsername: 'p' },
     });
     expect(calls[0]).toBe('POST /auth/openid/authentik/callback');
     expect(bodies[0]).toEqual({ code: CODE, redirect_url: 'https://orrery.example/cb' });
