@@ -1,6 +1,7 @@
 import { request } from 'node:http';
 import { createServer } from 'node:net';
 import { createAsterismAuth } from '../auth/asterism.js';
+import { listenModule } from '../http/listen.js';
 import type { AsterismClient } from '../link/asterism-client.js';
 import { loadManifest } from '../manifest.js';
 import type { ModuleManifest } from '../manifest.js';
@@ -279,13 +280,13 @@ export async function createHttpTestServer<B>(
       verifier,
     }),
   });
-  await moduleServer.server.run({
-    transport: 'http',
+  const listening = await listenModule(moduleServer.server, {
     host: '127.0.0.1',
     port,
-    path: mcpPath,
-    stateless: true,
-    health: { path: '/health' },
+    mcpPath,
+    publicUrl,
+    scopes: loaded.module.scopes,
+    log: opts.logger ?? logs.logger,
   });
 
   const publicHost = new URL(publicUrl).host;
@@ -318,6 +319,6 @@ export async function createHttpTestServer<B>(
       const rpc = parseRpc(res.body);
       return { ...res, outcome: rpc === undefined ? undefined : toOutcome(rpc) };
     },
-    close: () => moduleServer.server.close(),
+    close: () => listening.close(),
   };
 }

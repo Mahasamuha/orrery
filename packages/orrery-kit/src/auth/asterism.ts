@@ -3,6 +3,7 @@
  */
 import { TokenValidationError, createVerifier } from '@mahasamuha/asterism-verify';
 import type { Principal, Verifier } from '@mahasamuha/asterism-verify';
+import { getOAuthProtectedResourceMetadataUrl } from '@modelcontextprotocol/server';
 import { VerificationUnavailableError, remoteAuth } from '@prefecthq/fastmcp-ts/server';
 import type { AccessToken, RemoteAuthProvider, TokenVerifier } from '@prefecthq/fastmcp-ts/server';
 
@@ -55,7 +56,8 @@ export interface AsterismAuthOptions {
   /**
    * The module's scopes. Names are published as `scopes_supported` in the resource metadata and
    * the `WWW-Authenticate` challenge; names and descriptions are also published as
-   * `asterism_scopes` so Asterism can show them on its consent screen. `offline_access` is always
+   * `asterism_scopes` so Asterism can show them on its consent screen, but that member is added
+   * by the front listener, not by `remoteAuth` (see `listenModule`). `offline_access` is always
    * appended to `scopes_supported` (any caller-supplied copy is moved to the end): Asterism issues
    * a refresh token only when the client asks for it, and clients such as Claude.ai request
    * exactly the listed scopes. It is advertisement only; tokens without it are accepted and tools
@@ -84,13 +86,32 @@ export function createAsterismAuth(opts: AsterismAuthOptions): RemoteAuthProvide
       ...opts.scopes.map((s) => s.name).filter((n) => n !== OFFLINE_ACCESS),
       OFFLINE_ACCESS,
     ],
-    extraMetadata: {
-      asterism_scopes: opts.scopes
-        .filter((s) => s.name !== OFFLINE_ACCESS)
-        .map((s) => ({ name: s.name, description: s.description })),
-    },
     ...(opts.resourceName !== undefined ? { resourceName: opts.resourceName } : {}),
   });
+}
+
+/**
+ * The `asterism_scopes` member added to the protected-resource metadata: scope names and
+ * descriptions for Asterism's consent screen. `offline_access` is left out (it is not a module scope).
+ */
+export function asterismScopesMember(scopes: readonly ScopeDefinition[]): {
+  asterism_scopes: { name: string; description: string }[];
+} {
+  return {
+    asterism_scopes: scopes
+      .filter((s) => s.name !== OFFLINE_ACCESS)
+      .map((s) => ({ name: s.name, description: s.description })),
+  };
+}
+
+/**
+ * Pathname of the RFC 9728 metadata document for a module, i.e. what fastmcp advertises in
+ * `WWW-Authenticate: resource_metadata=`. Derived the same way fastmcp does it; the integration
+ * tests in `http/listen.test.ts` guard against drift.
+ */
+export function protectedResourceMetadataPath(publicUrl: string, mcpPath: string): string {
+  const resourceUrl = new URL(`${publicUrl.replace(/\/+$/, '')}/${mcpPath.replace(/^\/+/, '')}`);
+  return new URL(getOAuthProtectedResourceMetadataUrl(resourceUrl)).pathname;
 }
 
 /** Derives the OrreryUser from a verified AccessToken. */
