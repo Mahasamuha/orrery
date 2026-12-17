@@ -8,6 +8,7 @@ import { hostname } from 'node:os';
 import { createVerifier } from '@mahasamuha/asterism-verify';
 import type { Verifier } from '@mahasamuha/asterism-verify';
 import type { FastMCP, RemoteAuthProvider, TokenVerifier } from '@prefecthq/fastmcp-ts/server';
+import { consoleClientId } from './account/routes.js';
 import {
   ConfigError,
   parseRuntimeConfig,
@@ -29,7 +30,7 @@ import {
   UnconfiguredLinkIssuer,
 } from './ports/stubs.js';
 import { buildModuleServer } from './server.js';
-import type { LinkDeps, ModuleServer } from './server.js';
+import type { AccountDeps, LinkDeps, ModuleServer } from './server.js';
 import { ValkeyLinkIssuer } from './valkey/link-store.js';
 import { openModulePorts } from './valkey/module-ports.js';
 import type { ModulePorts } from './valkey/module-ports.js';
@@ -64,6 +65,12 @@ export interface StartOptions {
   readonly linkStoreFor?: (moduleName: string) => LinkStore;
   /** Verifier for the /link identity token and /link/hook redeem (tests). Default: asterism-verify for the module's audience. */
   readonly linkVerifierFor?: (config: ModuleRuntimeConfig) => Verifier;
+  /**
+   * Verifier for the console's delegated tokens at /account (tests). Default: asterism-verify for
+   * the module's audience with `allowedActors: [<console client id>]`. Only used when
+   * ORRERY_CONSOLE_URL is set and the module has a credential store.
+   */
+  readonly accountVerifierFor?: (config: ModuleRuntimeConfig) => Verifier;
   /** Asterism OAuth client for /link (tests). Default: createAsterismClient({ issuer }). */
   readonly asterismClientFor?: (config: ModuleRuntimeConfig) => AsterismClient;
   /** Default: Valkey registry when ORRERY_VALKEY_URL is set, else LoggingWorkerRegistry. */
@@ -411,10 +418,8 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
       // Recorded before anything else can throw so rollback sees the open ports.
       states.set(moduleName, state);
       throwIfStartupAborted();
-      const credentials =
-        opts.credentialStoreFor?.(moduleName) ??
-        state.ports?.credentials ??
-        new UnconfiguredCredentialStore();
+      const realCredentials = opts.credentialStoreFor?.(moduleName) ?? state.ports?.credentials;
+      const credentials = realCredentials ?? new UnconfiguredCredentialStore();
       state.registry =
         opts.workerRegistryFor?.(moduleName) ?? state.ports?.registry ?? stubRegistry;
       const authOverride = opts.authFor?.(moduleConfig);
@@ -440,6 +445,27 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
         (linkStore !== undefined && link !== undefined
           ? new ValkeyLinkIssuer({ store: linkStore, publicUrl: moduleConfig.publicUrl })
           : new UnconfiguredLinkIssuer());
+      let account: AccountDeps | undefined;
+      if (config.consoleUrl !== undefined) {
+        if (realCredentials === undefined) {
+          log.warn(
+            { module: moduleName },
+            'ORRERY_CONSOLE_URL is set but Valkey is not configured: account routes are off',
+          );
+        } else {
+          const clientId = consoleClientId(config.consoleUrl);
+          account = {
+            consoleClientId: clientId,
+            verifier:
+              opts.accountVerifierFor?.(moduleConfig) ??
+              createVerifier({
+                issuer: config.asterismIssuer,
+                audience: moduleConfig.audience,
+                allowedActors: [clientId],
+              }),
+          };
+        }
+      }
       built.push(
         buildModuleServer(loaded, {
           config: moduleConfig,
@@ -448,6 +474,7 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
           credentials,
           linkIssuer,
           ...(link !== undefined ? { link } : {}),
+          ...(account !== undefined ? { account } : {}),
           ...(authOverride !== undefined ? { auth: authOverride } : {}),
           shutdownSignal: shutdownController.signal,
         }),
@@ -476,6 +503,7 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
         publicUrl,
         scopes: ms.loaded.module.scopes,
         ...(ms.linkUrl !== undefined ? { linkUrl: ms.linkUrl } : {}),
+        ...(ms.accountEndpoint !== undefined ? { accountEndpoint: ms.accountEndpoint } : {}),
         log: log.child({ module: ms.name }),
       });
       const registration: WorkerRegistration = {

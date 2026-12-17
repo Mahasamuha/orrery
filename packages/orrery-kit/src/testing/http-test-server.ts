@@ -40,6 +40,16 @@ export interface HttpTestServerOptions {
     /** Client for Asterism's token endpoint, typically a stub whose `exchangeCode` returns `server.issue({ sub })`. */
     asterism: AsterismClient;
   };
+  /**
+   * Serves the /account routes for a console with this client id (see `consoleClientId`). The
+   * harness's fake verifier then accepts delegated tokens from it: mint one with
+   * `server.issue({ sub, scopes: ['account'], actor: consoleClientId })`. Without it nothing is
+   * registered at /account.
+   */
+  account?: {
+    /** The console's OAuth client id, i.e. the `actor` of its delegated tokens. */
+    consoleClientId: string;
+  };
   /** Receives the module's logs instead of the harness's capturing logger (`HttpTestServer.logs` then stays empty). */
   logger?: OrreryLogger;
   /** Module settings handed to `configure`, keys without the `ORRERY_<NAME>__` prefix. */
@@ -246,7 +256,11 @@ export async function createHttpTestServer<B>(
     port,
     host: '127.0.0.1',
   };
-  const verifier = createFakeVerifier({ audience: config.audience, issuer });
+  const verifier = createFakeVerifier({
+    audience: config.audience,
+    issuer,
+    ...(opts.account !== undefined ? { allowedActors: [opts.account.consoleClientId] } : {}),
+  });
   const linkStore = opts.link === undefined ? undefined : (opts.link.store ?? new FakeLinkStore());
   // With linking on, issue real /link URLs over the same store the routes read.
   const linkIssuer =
@@ -271,6 +285,9 @@ export async function createHttpTestServer<B>(
           },
         }
       : {}),
+    ...(opts.account !== undefined
+      ? { account: { verifier, consoleClientId: opts.account.consoleClientId } }
+      : {}),
     auth: createAsterismAuth({
       issuer,
       audience: config.audience,
@@ -287,6 +304,9 @@ export async function createHttpTestServer<B>(
     publicUrl,
     scopes: loaded.module.scopes,
     ...(moduleServer.linkUrl !== undefined ? { linkUrl: moduleServer.linkUrl } : {}),
+    ...(moduleServer.accountEndpoint !== undefined
+      ? { accountEndpoint: moduleServer.accountEndpoint }
+      : {}),
     log: opts.logger ?? logs.logger,
   });
 

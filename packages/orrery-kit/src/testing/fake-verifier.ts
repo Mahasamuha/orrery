@@ -20,6 +20,11 @@ export interface IssueOptions {
   claims?: Record<string, unknown>;
   /** Default 3600. Zero or negative issues an already-expired token. */
   expiresInSeconds?: number;
+  /**
+   * Makes this a delegated (RFC 8693) token: `Principal.actor = { sub: actor }`. The fake rejects
+   * it with `actor_not_allowed` unless `FakeVerifierOptions.allowedActors` lists it.
+   */
+  actor?: string;
   /** Token `aud`. Default: the verifier's expected audience (a mismatch fails with invalid_audience). */
   audience?: string;
   /** Token `iss`. Default: the verifier's expected issuer (a mismatch fails with invalid_issuer). */
@@ -32,6 +37,12 @@ export interface FakeVerifierOptions {
   audience?: string;
   /** When set, verify() rejects tokens whose issuer differs, like the real verifier. */
   issuer?: string;
+  /**
+   * Actors (client ids) allowed on delegated tokens, like `VerifierConfig.allowedActors`. A token
+   * with an actor outside this list, or any actor when it is unset or empty, fails with
+   * `actor_not_allowed`.
+   */
+  allowedActors?: readonly string[];
 }
 
 /** Options for {@link FakeVerifier.confirmLink}. */
@@ -54,7 +65,7 @@ export const FAKE_LINK_COOKIE = 'fake-asterism-link';
  * It approximates the real verifier's outcomes, not its checks. Differences:
  * - An empty `sub` is accepted on purpose, so tests can exercise the boundary's handling of it.
  * - No `typ`, `nbf` or `iat` checks, no array-valued `aud` handling, no `client_id` check.
- * - Check order is signature (known token), issuer, expiry, audience; the real verifier may differ.
+ * - Check order is signature (known token), issuer, actor, expiry, audience; the real verifier may differ.
  */
 export interface FakeVerifier extends Verifier {
   /** Returns an opaque token that this verifier will accept until it expires or is revoked. */
@@ -175,6 +186,7 @@ export function createFakeVerifier(expected: FakeVerifierOptions = {}): FakeVeri
           scopes: [...(opts.scopes ?? [])],
           expiresAt: new Date(Date.now() + (opts.expiresInSeconds ?? 3600) * 1000),
           claims: { ...opts.claims },
+          ...(opts.actor !== undefined ? { actor: { sub: opts.actor } } : {}),
         },
       });
       return token;
@@ -206,6 +218,13 @@ export function createFakeVerifier(expected: FakeVerifierOptions = {}): FakeVeri
           'fake verifier: token issuer does not match',
         );
       }
+      const actor = entry.principal.actor?.sub;
+      if (actor !== undefined && !(expected.allowedActors ?? []).includes(actor)) {
+        throw new TokenValidationError(
+          'actor_not_allowed',
+          'fake verifier: token actor is not in allowedActors',
+        );
+      }
       if (entry.principal.expiresAt.getTime() <= Date.now()) {
         throw new TokenValidationError('expired', 'fake verifier: token expired');
       }
@@ -217,7 +236,12 @@ export function createFakeVerifier(expected: FakeVerifierOptions = {}): FakeVeri
       }
       const { principal } = entry;
       // Fresh copies per call, like the real verifier.
-      return { ...principal, scopes: [...principal.scopes], claims: { ...principal.claims } };
+      return {
+        ...principal,
+        ...(principal.actor !== undefined ? { actor: { ...principal.actor } } : {}),
+        scopes: [...principal.scopes],
+        claims: { ...principal.claims },
+      };
     },
   };
 }

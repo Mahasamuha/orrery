@@ -118,6 +118,43 @@ describe('parseRuntimeConfig', () => {
     },
   );
 
+  describe('ORRERY_CONSOLE_URL', () => {
+    it('is optional', () => {
+      expect(parseRuntimeConfig(base, available).consoleUrl).toBeUndefined();
+      expect(
+        parseRuntimeConfig({ ...base, ORRERY_CONSOLE_URL: '  ' }, available).consoleUrl,
+      ).toBeUndefined();
+    });
+
+    it('is read when valid, including http on loopback', () => {
+      expect(
+        parseRuntimeConfig(
+          { ...base, ORRERY_CONSOLE_URL: 'https://console.example.com' },
+          available,
+        ).consoleUrl,
+      ).toBe('https://console.example.com');
+      expect(
+        parseRuntimeConfig({ ...base, ORRERY_CONSOLE_URL: 'http://localhost:4000' }, available)
+          .consoleUrl,
+      ).toBe('http://localhost:4000');
+    });
+
+    it('rejects values that are not absolute http(s) URLs', () => {
+      expect(problemsFor({ ...base, ORRERY_CONSOLE_URL: 'not a url' }).join('\n')).toMatch(
+        /ORRERY_CONSOLE_URL must be an absolute http/,
+      );
+      expect(problemsFor({ ...base, ORRERY_CONSOLE_URL: 'ftp://x.example' }).join('\n')).toMatch(
+        /ORRERY_CONSOLE_URL must be an absolute http/,
+      );
+    });
+
+    it('rejects non-loopback http', () => {
+      expect(
+        problemsFor({ ...base, ORRERY_CONSOLE_URL: 'http://console.example.com' }).join('\n'),
+      ).toMatch(/ORRERY_CONSOLE_URL must use https/);
+    });
+  });
+
   it('rejects duplicate audiences', () => {
     expect(
       problemsFor({ ...base, ORRERY_TASKS__AUDIENCE: 'https://aud.example.com' }).join('\n'),

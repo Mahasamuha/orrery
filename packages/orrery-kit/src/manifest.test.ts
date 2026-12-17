@@ -156,6 +156,12 @@ describe('loadManifest', () => {
       /scope "offline_access" is reserved by Asterism/,
     ],
     [
+      'reserved scope account',
+      moduleWith({ scopes: [{ name: 'account', description: 'a' }] }),
+      [ListTasks],
+      /scope "account" is reserved by the kit for the account API/,
+    ],
+    [
       'reserved scope openid',
       moduleWith({ scopes: [{ name: 'openid', description: 'a' }] }),
       [ListTasks],

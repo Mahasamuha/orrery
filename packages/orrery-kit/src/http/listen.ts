@@ -24,6 +24,12 @@ export interface ListenModuleOptions {
    * linking is off or the module has no `startLink`: Asterism then never sends users to it.
    */
   linkUrl?: string;
+  /**
+   * Published as `orrery_account_endpoint` (`ModuleServer.accountEndpoint`), and the `account`
+   * scope is added to `asterism_scopes` (never to `scopes_supported`). Leave unset when the
+   * account routes are off.
+   */
+  accountEndpoint?: string;
   log: OrreryLogger;
 }
 
@@ -38,7 +44,7 @@ export interface ListeningModule {
 /**
  * Serves a module: FastMCP listens on an ephemeral loopback port and the kit's front listener
  * takes the public `host:port`, proxying everything to it. The front's only intervention is adding
- * `asterism_scopes` (and `link_url`, when linking is on) to the RFC 9728 protected-resource metadata; auth, the 401 challenge,
+ * `asterism_scopes` (plus `link_url` when linking is on and `orrery_account_endpoint` when the account routes are on) to the RFC 9728 protected-resource metadata; auth, the 401 challenge,
  * `/health`, the `/link` routes and the Host guard all stay FastMCP's. Both `startOrrery` and the
  * HTTP test harness use this, so tests see exactly what production serves. If anything fails
  * (including FastMCP's own `run()` half-succeeding), FastMCP is closed before the error is rethrown.
@@ -64,8 +70,13 @@ export async function listenModule(
       enrich: {
         path: protectedResourceMetadataPath(opts.publicUrl, opts.mcpPath),
         members: {
-          ...asterismScopesMember(opts.scopes),
+          ...asterismScopesMember(opts.scopes, {
+            includeAccountScope: opts.accountEndpoint !== undefined,
+          }),
           ...(opts.linkUrl !== undefined ? { link_url: opts.linkUrl } : {}),
+          ...(opts.accountEndpoint !== undefined
+            ? { orrery_account_endpoint: opts.accountEndpoint }
+            : {}),
         },
       },
     });

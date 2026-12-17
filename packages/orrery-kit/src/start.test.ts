@@ -726,6 +726,88 @@ describe('startOrrery Valkey ports', () => {
     expect(res.status).toBe(410);
   });
 
+  describe('account routes (ORRERY_CONSOLE_URL)', () => {
+    const consoleActor = 'https://console.test/client.json';
+    const consolePrincipal: Principal = {
+      ...principal,
+      scopes: ['account'],
+      actor: { sub: consoleActor },
+    };
+    const accountVerifier = (): Verifier =>
+      ({ verify: vi.fn(() => Promise.resolve(consolePrincipal)) }) as unknown as Verifier;
+    const storeOverride = () => ({
+      get: () => Promise.resolve(undefined),
+      put: () => Promise.resolve(),
+      delete: () => Promise.resolve(),
+    });
+
+    it('serves /account/link, using the Valkey credential store of the module', async () => {
+      const { env, ports } = await setup(['alpha']);
+      const opts = baseOptions([makeManifest('alpha')], {
+        ...valkeyEnv(env, ['alpha']),
+        ORRERY_CONSOLE_URL: 'https://console.test/some/path',
+      });
+      const verifierFor = vi.fn(accountVerifier);
+      await start({
+        ...withoutRegistry(opts),
+        openPorts: fakeOpen(new Map([['alpha', fakePorts([], 'alpha')]])),
+        accountVerifierFor: verifierFor,
+      });
+      expect(verifierFor).toHaveBeenCalledWith(expect.objectContaining({ name: 'alpha' }));
+      const res = await fetch(`${baseUrl(ports['alpha'] ?? 0)}/account/link`, {
+        headers: { authorization: 'Bearer anything' },
+      });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ linked: true, label: 'ALPHA' });
+      expect(opts.warn).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.stringContaining('account routes are off'),
+      );
+    });
+
+    it('turns on with credentialStoreFor alone, without Valkey', async () => {
+      const { env, ports } = await setup(['alpha']);
+      const opts = baseOptions([makeManifest('alpha')], {
+        ...env,
+        ORRERY_CONSOLE_URL: 'https://console.test',
+      });
+      await start({
+        ...opts,
+        credentialStoreFor: storeOverride,
+        accountVerifierFor: accountVerifier,
+      });
+      const res = await fetch(`${baseUrl(ports['alpha'] ?? 0)}/account/link`, {
+        headers: { authorization: 'Bearer anything' },
+      });
+      expect(res.status).toBe(200);
+    });
+
+    it('warns once per module and registers nothing without a credential store', async () => {
+      const { env, ports } = await setup(['alpha']);
+      const opts = baseOptions([makeManifest('alpha')], {
+        ...env,
+        ORRERY_CONSOLE_URL: 'https://console.test',
+      });
+      await start({ ...opts, accountVerifierFor: accountVerifier });
+      const warnings = opts.warn.mock.calls.filter((c) =>
+        String(c[1]).includes('ORRERY_CONSOLE_URL is set but Valkey is not configured'),
+      );
+      expect(warnings).toHaveLength(1);
+      const res = await fetch(`${baseUrl(ports['alpha'] ?? 0)}/account/link`, {
+        headers: { authorization: 'Bearer anything' },
+      });
+      expect(res.status).toBe(404);
+    });
+
+    it('registers nothing when ORRERY_CONSOLE_URL is unset', async () => {
+      const { env, ports } = await setup(['alpha']);
+      const opts = baseOptions([makeManifest('alpha')], env);
+      await start({ ...opts, credentialStoreFor: storeOverride });
+      const res = await fetch(`${baseUrl(ports['alpha'] ?? 0)}/account/link`);
+      expect(res.status).toBe(404);
+    });
+  });
+
   it('prefers credentialStoreFor and workerRegistryFor overrides over ports', async () => {
     const { env, ports } = await setup(['alpha']);
     const made = new Map([['alpha', fakePorts([], 'alpha', 'ports-secret')]]);

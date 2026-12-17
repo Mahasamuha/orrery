@@ -184,6 +184,16 @@ describe('userFromAccessToken', () => {
 });
 
 describe('asterismScopesMember', () => {
+  it('appends the account scope only on request', () => {
+    const scopes = [{ name: 'tasks.read', description: 'Read tasks' }];
+    expect(asterismScopesMember(scopes).asterism_scopes.map((s) => s.name)).toEqual(['tasks.read']);
+    expect(
+      asterismScopesMember(scopes, { includeAccountScope: true }).asterism_scopes.map(
+        (s) => s.name,
+      ),
+    ).toEqual(['tasks.read', 'account']);
+  });
+
   it('lists names and descriptions, leaving out offline_access', () => {
     expect(
       asterismScopesMember([

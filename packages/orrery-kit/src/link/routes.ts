@@ -10,6 +10,7 @@ import {
   type Verifier,
 } from '@mahasamuha/asterism-verify';
 import { logErrorChain, serializeChain } from '../errors/chain.js';
+import { DEFAULT_HOOK_TIMEOUT_MS, runWithDeadline } from '../hooks.js';
 import type { OrreryModule } from '../module.js';
 import type {
   CredentialStore,
@@ -55,7 +56,6 @@ export interface LinkRouteDeps {
 
 const MAX_SCRATCH_BYTES = 4096;
 const MAX_FORM_BYTES = 2048;
-const DEFAULT_HOOK_TIMEOUT_MS = 30_000;
 
 const GONE_TEXT = 'This link has expired or was already used. Ask the assistant to try again.';
 const BAD_REQUEST_TEXT = 'This request could not be completed. Ask the assistant to try again.';
@@ -220,30 +220,8 @@ export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
     return flow;
   }
 
-  /**
-   * Runs a hook against `hookTimeoutMs`: on expiry the signal passed to the hook aborts and the
-   * call rejects, whether or not the hook honours the signal. A late rejection is swallowed.
-   */
-  async function runHook<T>(name: string, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
-    const controller = new AbortController();
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => {
-        const reason = new Error(`${name} timed out after ${String(hookTimeoutMs)}ms`);
-        reason.name = 'TimeoutError';
-        controller.abort(reason);
-        reject(reason);
-      }, hookTimeoutMs);
-    });
-    const running = Promise.resolve().then(() => run(controller.signal));
-    // Promise.race attaches a handler to `running`, so a late rejection after the timeout wins
-    // is handled (and ignored).
-    try {
-      return await Promise.race([running, timeout]);
-    } finally {
-      clearTimeout(timer);
-    }
-  }
+  const runHook = <T>(name: string, run: (signal: AbortSignal) => Promise<T>): Promise<T> =>
+    runWithDeadline(name, hookTimeoutMs, run);
 
   const interstitial = route('/link', 'GET', async (_request, url) => {
     const id = url.searchParams.get('s');

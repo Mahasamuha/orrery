@@ -368,6 +368,12 @@ export interface ModuleValkeyConfig {
 export interface OrreryRuntimeConfig {
   /** Asterism issuer URL. */
   readonly asterismIssuer: string;
+  /**
+   * ORRERY_CONSOLE_URL: where the Orrery console is served. When set, modules with a credential
+   * store serve the account routes (`/account/link`), and the console's OAuth client id is
+   * derived from it (`<origin>/client.json`). Unset: no account routes.
+   */
+  readonly consoleUrl?: string;
   /** ORRERY_VALKEY_URL, e.g. redis://valkey:6379. Unset: stub ports are used (local dev). */
   readonly valkeyUrl?: string;
   /** Modules selected by ORRERY_MODULES, in order given. */

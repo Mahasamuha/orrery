@@ -293,6 +293,28 @@ describe('createFakeVerifier audience and issuer', () => {
   });
 });
 
+describe('createFakeVerifier actors', () => {
+  it('exposes the actor on a delegated token when allowed', async () => {
+    const v = createFakeVerifier({ allowedActors: ['console'] });
+    const principal = await v.verify(v.issue({ sub: 'u', actor: 'console' }));
+    expect(principal.actor).toEqual({ sub: 'console' });
+    expect((await v.verify(v.issue({ sub: 'u' }))).actor).toBeUndefined();
+  });
+
+  it('rejects an actor outside allowedActors, or any actor when none are allowed', async () => {
+    const allowed = createFakeVerifier({ allowedActors: ['console'] });
+    await expect(allowed.verify(allowed.issue({ sub: 'u', actor: 'other' }))).rejects.toMatchObject(
+      {
+        reason: 'actor_not_allowed',
+      },
+    );
+    const none = createFakeVerifier();
+    await expect(none.verify(none.issue({ sub: 'u', actor: 'console' }))).rejects.toMatchObject({
+      reason: 'actor_not_allowed',
+    });
+  });
+});
+
 describe('FakeLinkIssuer', () => {
   it('encodes the sub and records issued URLs', async () => {
     const s = new FakeLinkIssuer('https://x.test/l');

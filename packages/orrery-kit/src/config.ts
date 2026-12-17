@@ -185,6 +185,7 @@ export const KIT_OWNED_MODULE_KEY_PREFIX = 'VALKEY_';
 export const PROCESS_ENV_VARS: readonly string[] = [
   'ORRERY_MODULES',
   'ORRERY_ASTERISM_ISSUER',
+  'ORRERY_CONSOLE_URL',
   'ORRERY_SHUTDOWN_DRAIN_MS',
   'ORRERY_SHUTDOWN_TIMEOUT_MS',
   'ORRERY_LOG_LEVEL',
@@ -350,6 +351,21 @@ export function parseRuntimeConfig(env: Env, available: readonly string[]): Orre
     }
   }
 
+  const consoleRaw = env['ORRERY_CONSOLE_URL']?.trim();
+  let consoleUrl: string | undefined;
+  if (consoleRaw) {
+    const url = parseHttpUrl(consoleRaw);
+    if (!url) {
+      problems.push(`ORRERY_CONSOLE_URL must be an absolute http(s) URL (got "${consoleRaw}")`);
+    } else if (url.protocol !== 'https:' && !isLoopbackHostname(url.hostname)) {
+      problems.push(
+        `ORRERY_CONSOLE_URL must use https (http is only allowed for loopback hosts) (got "${consoleRaw}")`,
+      );
+    } else {
+      consoleUrl = consoleRaw;
+    }
+  }
+
   const shutdownDrainMs = parseNonNegativeInt(
     env,
     'ORRERY_SHUTDOWN_DRAIN_MS',
@@ -436,6 +452,7 @@ export function parseRuntimeConfig(env: Env, available: readonly string[]): Orre
   if (problems.length > 0) throw new ConfigError(problems);
   return {
     asterismIssuer,
+    ...(consoleUrl !== undefined ? { consoleUrl } : {}),
     ...(valkeyUrl ? { valkeyUrl } : {}),
     modules,
     linkTtlMs,

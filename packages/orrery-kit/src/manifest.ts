@@ -1,6 +1,7 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec';
 import type { OrreryModule } from './module.js';
 import type { OrreryTool } from './tool.js';
+import { ACCOUNT_SCOPE } from './account/routes.js';
 import { MAX_TIMER_MS } from './limits.js';
 import { MODULE_NAME_RE } from './names.js';
 import { KEY_RE, isReserved } from './settings.js';
@@ -196,6 +197,9 @@ function validateModule(mod: OrreryModule, label: string, problems: string[]): S
     }
     if (!SCOPE_NAME.test(name)) {
       problems.push(`${label}: scope "${name}" must match ${String(SCOPE_NAME)}`);
+    }
+    if (name === ACCOUNT_SCOPE) {
+      problems.push(`${label}: scope "${name}" is reserved by the kit for the account API`);
     }
     if (name === 'offline_access' || name === 'openid') {
       // Asterism reserves both; the kit lists offline_access in the metadata itself.
