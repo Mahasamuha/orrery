@@ -260,7 +260,7 @@ In NPM, add a custom location to the proxy host: path `/link`, scheme `http`, ho
 access_log off;
 ```
 
-NPM renders the custom location as its own `location /link { ... }` block with a `proxy_pass` to the same upstream. Nginx matches `/link` as a prefix, so `/link/start` and the callbacks are covered. Not verified across NPM versions: check the generated proxy host file in the NPM container after saving, and make a link request to confirm nothing was logged.
+NPM renders the custom location as its own `location /link { ... }` block with a `proxy_pass` to the same upstream. Nginx matches `/link` as a prefix, so `/link/start` and the callbacks are covered. To confirm, check the generated proxy host file in the NPM container after saving, then make a link request and check that nothing was logged.
 
 Traefik's access log (enabled in the compose file, to the container's stdout) records the request path too; assume it includes the query string. Keep Docker's log retention short for the `traefik` service, or remove `--accesslog=true` from `compose.yaml` if you do not need it.
 
