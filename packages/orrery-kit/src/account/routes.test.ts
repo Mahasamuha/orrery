@@ -346,6 +346,57 @@ describe('POST /account/link/revoke', () => {
     expect(await credentials.get(SUB)).toBeUndefined();
   });
 
+  it('keeps a credential linked again while the hook ran', async () => {
+    const ref: { store?: FakeCredentialStore } = {};
+    const { call, credentials, logs } = setup({
+      revoke: async () => {
+        await ref.store?.put(SUB, { secret: 'new-secret' });
+      },
+    });
+    ref.store = credentials;
+    credentials.seed(SUB, { secret: SECRET });
+    const res = await call(ACCOUNT_REVOKE_PATH);
+    expect(res.status).toBe(200);
+    expect(await body(res)).toEqual({ revoked: false, backend: 'revoked', relinked: true });
+    expect((await credentials.get(SUB))?.secret).toBe('new-secret');
+    expect(credentials.calls.some((c) => c.op === 'delete')).toBe(false);
+    const info = logs.entries.find((e) => e.level === 'info');
+    expect(info?.fields).toMatchObject({ sub: SUB, actor: CONSOLE, backend: 'revoked' });
+    expect(logs.dump()).not.toContain(SECRET);
+    expect(logs.dump()).not.toContain('new-secret');
+  });
+
+  it('still deletes when the hook re-puts the same secret', async () => {
+    const ref: { store?: FakeCredentialStore } = {};
+    const { call, credentials } = setup({
+      revoke: async () => {
+        await ref.store?.put(SUB, { secret: SECRET });
+      },
+    });
+    ref.store = credentials;
+    credentials.seed(SUB, { secret: SECRET });
+    expect(await body(await call(ACCOUNT_REVOKE_PATH))).toEqual({
+      revoked: true,
+      backend: 'revoked',
+    });
+    expect(await credentials.get(SUB)).toBeUndefined();
+  });
+
+  it('still reports revoked when the hook deletes the credential itself', async () => {
+    const ref: { store?: FakeCredentialStore } = {};
+    const { call, credentials } = setup({
+      revoke: async () => {
+        await ref.store?.delete(SUB);
+      },
+    });
+    ref.store = credentials;
+    credentials.seed(SUB, { secret: SECRET });
+    const res = await call(ACCOUNT_REVOKE_PATH);
+    expect(res.status).toBe(200);
+    expect(await body(res)).toEqual({ revoked: true, backend: 'revoked' });
+    expect(await credentials.get(SUB)).toBeUndefined();
+  });
+
   it('deletes an unreadable credential without calling the hook', async () => {
     const revoke = vi.fn((_c: BackendCredential, _ctx: Ctx) => Promise.resolve());
     const { call, credentials } = setup({ revoke });

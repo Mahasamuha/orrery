@@ -85,10 +85,12 @@ The result is a `BackendCredential`:
 
 `revoke(credential, ctx: { signal, log }): Promise<void>` is optional. It revokes the previous credential at the backend.
 
-- It runs only when a re-link replaces an existing credential, and only after the new one has been stored. There is no removal path in the kit that calls it.
-- It is skipped when the new secret equals the old one.
-- It is skipped when the old credential had expired (an expired credential reads as missing) or could not be unsealed.
-- It is best effort: a failure or timeout is logged and the link still succeeds.
+- It runs in two places:
+  - On re-link, when a new credential replaces an existing one, and only after the new one has been stored.
+  - On unlink, through `POST /account/link/revoke` ([Account API](/orrery/guide/account/)), before the stored credential is deleted.
+- On re-link it is skipped when the new secret equals the old one.
+- On re-link it is skipped when the old credential had expired (an expired credential reads as missing) or could not be unsealed. On unlink an unreadable credential is likewise not passed to the hook.
+- It is best effort: a failure or timeout is logged; the link still succeeds, and an unlink still deletes the stored credential.
 
 ### Checking backend identity
 
@@ -180,7 +182,7 @@ Mismatched or replayed callbacks consume the flow record. The user restarts from
 
 | Item                    | Value                                                                                                                                                          |
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Hook timeout            | 30 s for each of `startLink`, `completeLink`, `revoke`. A hook that ignores `ctx.signal` keeps running unobserved.                                             |
+| Hook timeout            | 30 s for each of `startLink`, `completeLink`, `describeLink`, `revoke`. A hook that ignores `ctx.signal` keeps running unobserved.                             |
 | Scratch                 | At most 4096 bytes of JSON.                                                                                                                                    |
 | `POST /link/start` body | `application/x-www-form-urlencoded`, at most 2048 bytes. A cross-origin `Origin` header is rejected; a missing one is accepted (the `sub` match is the guard). |
 | Flow cookie             | `__Host-orrery-link-<module>`, `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`, `Max-Age` equal to the flow TTL.                                                |

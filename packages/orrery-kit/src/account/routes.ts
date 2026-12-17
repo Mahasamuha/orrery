@@ -211,6 +211,7 @@ export function createAccountRoutes(deps: AccountRouteDeps): LinkRoute[] {
     if (credential === undefined) return json(200, { revoked: false, backend: 'none' });
 
     let backend: 'revoked' | 'failed' | 'skipped' | 'not_supported';
+    let hookRan = false;
     if (credential === 'unreadable') {
       backend = 'skipped';
     } else if (module.revoke === undefined) {
@@ -218,6 +219,7 @@ export function createAccountRoutes(deps: AccountRouteDeps): LinkRoute[] {
     } else {
       const hook = module.revoke.bind(module);
       const hookLog = routeLog.child({ hook: 'revoke' });
+      hookRan = true;
       try {
         await runWithDeadline('revoke', hookTimeoutMs, (signal) =>
           hook(credential, { signal, log: hookLog }),
@@ -229,6 +231,22 @@ export function createAccountRoutes(deps: AccountRouteDeps): LinkRoute[] {
           'revoking the credential at the backend failed; deleting it locally anyway',
         );
         backend = 'failed';
+      }
+    }
+    if (hookRan && credential !== 'unreadable') {
+      // The hook can run for up to the deadline; the user may have linked again meanwhile, and
+      // deleting now would remove the new credential.
+      const current = await load(sub);
+      if (
+        current !== undefined &&
+        current !== 'unreadable' &&
+        current.secret !== credential.secret
+      ) {
+        routeLog.info(
+          { sub, actor: principal.actor?.sub, backend },
+          'credential replaced during unlink; kept the new one',
+        );
+        return json(200, { revoked: false, backend, relinked: true });
       }
     }
     await credentials.delete(sub);

@@ -26,11 +26,15 @@ Only the console, with a delegated token. The console exchanges the user's Aster
 
 The token's subject is the user, and the routes act on that user's credential only. Anything else is refused:
 
-| Status | Error                | When                                                                                         |
-| ------ | -------------------- | -------------------------------------------------------------------------------------------- |
-| 401    | `invalid_token`      | Missing, malformed, expired or wrongly signed token, or wrong audience.                      |
-| 403    | `insufficient_scope` | A direct (non-delegated) token, a different actor, or no `account` scope.                    |
-| 503    | -                    | Asterism's signing keys (JWKS) are unavailable, so the token cannot be checked. Retry later. |
+| Status | Error                | When                                                                                                                  |
+| ------ | -------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| 405    | `method_not_allowed` | The wrong HTTP method for the route (`Allow` names the right one). Checked before auth.                               |
+| 401    | `invalid_token`      | Missing, malformed, expired or wrongly signed token, or wrong audience.                                               |
+| 403    | `insufficient_scope` | A direct (non-delegated) token, a different actor, or no `account` scope.                                             |
+| 503    | -                    | Asterism's signing keys (JWKS) are unavailable, so the token cannot be checked. Retry later.                          |
+| 500    | `server_error`       | An unexpected failure (for example the credential store is down). The body carries a `reference` that is also logged. |
+
+The account API is called server to server by the console, which is a confidential `private_key_jwt` client, so no CORS headers are sent.
 
 A token issued to an MCP client such as Claude.ai is a direct token and is always refused here, so an assistant cannot unlink a user.
 
@@ -73,7 +77,7 @@ A stored credential that cannot be unsealed (for example after a key change) is 
 
 ### POST /account/link/revoke
 
-Unlinks the caller. The module's `revoke` hook runs first, best effort, then the stored credential is always deleted. The call is idempotent: unlinking an unlinked user succeeds.
+Unlinks the caller. The module's `revoke` hook runs first, best effort (30 s deadline), then the stored credential is deleted, unless the user linked again while the hook ran (see `relinked` below). The call is idempotent: unlinking an unlinked user succeeds.
 
 ```json
 { "revoked": true, "backend": "revoked" }
@@ -89,19 +93,21 @@ Unlinks the caller. The module's `revoke` hook runs first, best effort, then the
 | `not_supported` | The module has no `revoke` hook.                                               |
 | `skipped`       | The credential could not be read, so the hook could not be called.             |
 
+When the user links again while the backend revoke is running, the response is `{ "revoked": false, "backend": "revoked", "relinked": true }`. The new link is kept; only the old credential was revoked at the backend. (`backend` can also be `failed` here.)
+
 ## Module hooks
 
 Both hooks are optional.
 
 ### describeLink
 
-`describeLink?(credential, ctx): Promise<string> | string` returns a short label for the link, shown in the console. Return something that identifies the account to a human, never the secret. `ctx` carries `signal` and `log`, as in the [linking hooks](/orrery/guide/linking/#the-hooks). When the hook is absent, throws or times out, the label is `backendName`, falling back to `displayName`.
+`describeLink?(credential, ctx): Promise<string> | string` returns a short label for the link, shown in the console. Return something that identifies the account to a human, never the secret. `ctx` carries `signal` and `log`, as in the [linking hooks](/orrery/guide/linking/#the-hooks). The hook has a 30 s deadline. When it is absent, throws or times out, the label is `backendName`, falling back to `displayName`.
 
 Labels can only use what was stored at link time, so record what you want to show in `BackendCredential.metadata` in `completeLink`. Credentials stored earlier lack any field you add later, so handle its absence.
 
 ### revoke
 
-`revoke?(credential, ctx): Promise<void>` invalidates the credential at the backend. It already runs after a re-link, for the old credential; it now also runs on unlink. Failures are logged and never block the local delete.
+`revoke?(credential, ctx): Promise<void>` invalidates the credential at the backend. It already runs after a re-link, for the old credential; it now also runs on unlink. It has a 30 s deadline. Failures are logged and never block the local delete.
 
 ```ts
 export class NotesModule extends OrreryModule<NotesClient> {
