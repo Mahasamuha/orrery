@@ -36,6 +36,8 @@ A request that cannot be confirmed (bad or expired state, a forged code, a missi
 
 The hook reports the outcome to Asterism; it does not make linking mandatory. Asterism's `required` policy shapes the user's path through Asterism only, and a user can forge the return URL. Tools still return `LinkRequired` for a user without a credential, so the fallback path stays in use for anyone who skipped or failed the hook.
 
+The user can later see and remove the link from the Orrery console; see [Account API](/orrery/guide/account/).
+
 ## The hooks
 
 All hooks are optional on the base class but `startLink` and `completeLink` are required when any tool needs a credential. Each is bounded by a 30 second timeout, exposed as `ctx.signal`; pass it to every `fetch` you make.
