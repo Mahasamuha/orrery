@@ -151,8 +151,8 @@ Mismatched or replayed callbacks consume the flow record. The user restarts from
 
 ## Deployment requirements
 
-- **Valkey.** Without `ORRERY_VALKEY_URL` linking is off: `GET /link` answers `501` and link errors render without a URL. With Valkey but no `ORRERY_LINK_CLIENT_ID`, startup fails if any selected module has a credential-bound tool; otherwise linking is off as above.
-- **An Asterism client named "Orrery link".** Public, PKCE. Its redirect URIs must include each module's `https://<host>/link/callback/identity`; the worker logs the exact URI at startup ("linking enabled: register this identity redirect URI in Asterism"). Set its client id as `ORRERY_LINK_CLIENT_ID`.
+- **Valkey.** Without `ORRERY_VALKEY_URL` linking is off: `GET /link` answers `501` and link errors render without a URL. With Valkey, linking is on; the worker logs "linking enabled: link client metadata served at this client id" with the `clientId`. `ORRERY_LINK_CLIENT_ID` is retired: setting it fails startup.
+- **The link client.** Nothing to register in Asterism. Each module serves its client metadata (CIMD) at `GET https://<host>/link/client.json` and uses that URL as its client id: a public authorization-code client named "Orrery <module> account linking", with `https://<host>/link/callback/identity` as its only redirect URI. The response is cacheable for 5 minutes. Asterism accepts a client id URL only over https on port 443, so a local http setup cannot link against a real Asterism without a tunnel.
 - **The backend's redirect URI.** Register `https://<host>/link/callback/backend` with the backend's OAuth or OIDC provider, where it needs one.
 - **ACL.** The module's Valkey user needs `+getdel`: state ids and flows are consumed atomically.
 - **Access logs.** Proxy access logs record `/link?s=` and the callback query strings (single-use ids, OAuth codes). Filter query strings on `/link*` where you can.

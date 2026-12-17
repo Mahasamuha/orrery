@@ -37,6 +37,7 @@ Dockerfile          builds the worker image (`mahasamuha/orrery-worker`); .githu
 - Modules depend on `orrery-kit` only, never on each other or on `apps/*`.
 - Production code never imports `@mahasamuha/orrery-kit/testing`.
 - Modules depend on `@prefecthq/fastmcp-ts` through `orrery-kit` where practical.
+- `@prefecthq/fastmcp-ts` is patched locally (`patches/`, `patchedDependencies` in `pnpm-workspace.yaml`; the Dockerfile copies `patches/` before install). The patch adds `extraMetadata` to `remoteAuth` so the kit can publish extension members (`asterism_scopes`) in the RFC 9728 metadata (sections 2 and 3.2 allow extension parameters). Upgrading fastmcp means re-creating the patch with `pnpm patch`. The patch must be gone (an upstream release that has the change) before `orrery-kit` is published to npm.
 
 ## Conventions
 

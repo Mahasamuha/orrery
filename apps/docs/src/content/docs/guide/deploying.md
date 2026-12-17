@@ -29,12 +29,7 @@ You need:
 - Vikunja running and reachable by a public https URL, with OIDC login enabled (see [Vikunja's OIDC provider](#vikunjas-oidc-provider)).
 - Docker with the compose plugin on the host, and a shell on it.
 
-Two redirect URIs on other systems must be registered before anyone can link. Both are covered below, but they are the steps most often missed:
-
-| Where                                                    | Redirect URI                                           | Section                                                       |
-| -------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------- |
-| Vikunja's OIDC provider (e.g. the Authentik application) | `https://tasks.<ORRERY_DOMAIN>/link/callback/backend`  | [Vikunja's OIDC provider](#vikunjas-oidc-provider)            |
-| Asterism's "Orrery link" client                          | `https://tasks.<ORRERY_DOMAIN>/link/callback/identity` | [Create the link client](#create-the-link-client-in-asterism) |
+One redirect URI on another system must be registered before anyone can link. It is the step most often missed: add `https://tasks.<ORRERY_DOMAIN>/link/callback/backend` to Vikunja's OIDC provider (e.g. the Authentik application); see [Vikunja's OIDC provider](#vikunjas-oidc-provider). Asterism needs no registration: each module serves its own link client document (see [The link client](#the-link-client)).
 
 The instructions mark Authentik specifics as **In Authentik**. Anything not marked applies to any OIDC provider.
 
@@ -135,15 +130,11 @@ To check it after the first link: Vikunja's settings menu shows a link named "Or
 | `link_missing`            | Vikunja's user has no `extra_settings_links[<link key>].url` with a `uid` parameter: wrong link key, scope not requested, or the id in the fragment. |
 | `mismatch`                | Both are present but differ: the two mappings emit different ids.                                                                                    |
 
-## Create the link client in Asterism
+## The link client
 
-The link flow signs the user in at Asterism with a registered client, "Orrery link". Its client id goes into `.env`, so create it now; it does not need Orrery running. In Asterism's admin UI (`/admin`, registered clients):
+The link flow signs the user in at Asterism as a client. Orrery needs nothing registered for it: each module serves a client metadata document (CIMD) at `https://tasks.<ORRERY_DOMAIN>/link/client.json` and uses that URL as its client id. Asterism fetches it during the flow. The document names `https://tasks.<ORRERY_DOMAIN>/link/callback/identity` as its only redirect URI.
 
-1. Add a client named "Orrery link": public, PKCE (no secret).
-2. Redirect URI: `https://tasks.<ORRERY_DOMAIN>/link/callback/identity`. Add one per module; it must match exactly. (Once running, the worker also logs the exact URI at startup.)
-3. Note the `static_...` client id it issues. It is `ORRERY_LINK_CLIENT_ID` in the next step.
-
-Changes in the admin UI need a recent re-authentication, which Asterism prompts for.
+Asterism accepts a client id URL only over https on port 443, so a local http setup cannot link against a real Asterism without a tunnel.
 
 ## Configure
 
@@ -172,7 +163,6 @@ Pick the network NPM's container is attached to (`docker inspect <npm container>
 | `NPM_TRUSTED_CIDR`                | yes      | CIDR of that network. Only sources in it may set `X-Forwarded-*` headers on Traefik.                                                                                 |
 | `ORRERY_IMAGE`                    | no       | Worker image. Default `mahasamuha/orrery-worker:main`.                                                                                                               |
 | `ORRERY_ASTERISM_ISSUER`          | yes      | Asterism's public issuer URL, https, a bare origin.                                                                                                                  |
-| `ORRERY_LINK_CLIENT_ID`           | yes      | The `static_...` id from [Create the link client](#create-the-link-client-in-asterism).                                                                              |
 | `TASKS_VIKUNJA_URL`               | yes      | Vikunja's public URL, https.                                                                                                                                         |
 | `TASKS_VIKUNJA_OIDC_PROVIDER`     | yes      | The provider key from [Vikunja's OIDC provider](#vikunjas-oidc-provider), step 2. It is Vikunja's login provider, not Asterism.                                      |
 | `ORRERY_LOG_LEVEL`                | no       | `debug`, `info` (default), `warn` or `error`.                                                                                                                        |
@@ -284,12 +274,7 @@ Asterism fetches the module's protected-resource metadata from that public URL a
 
 Asterism's checks: the metadata's `resource` equals the identifier exactly, and `authorization_servers` includes Asterism's own `ISSUER_URL`. Orrery sets both from `PUBLIC_URL` and `ORRERY_ASTERISM_ISSUER`.
 
-Workers publish scope names without descriptions (that comes from the edge app, which does not exist yet), and the consent page shows descriptions. Set them yourself:
-
-```sh
-docker compose exec asterism asterism-cli resource-server policy https://tasks.mcp.example.com/mcp tasks.read --description 'Read your Vikunja projects and tasks'
-docker compose exec asterism asterism-cli resource-server policy https://tasks.mcp.example.com/mcp tasks.write --description 'Create and update your Vikunja tasks'
-```
+The worker publishes each scope's name and description in its metadata (`asterism_scopes`), and Asterism reads them at approval and shows them on the consent page. There is nothing to set by hand. To override a description, use `asterism-cli resource-server policy <identifier> <scope> --description '...'`; an override wins over the published text.
 
 The worker also lists `offline_access` in `scopes_supported`. Clients such as Claude.ai request exactly what is listed, so listing it is what gets them a refresh token and keeps them connected. Asterism treats it as a hint only; it does not appear among the scopes.
 
@@ -330,7 +315,7 @@ After that, tool calls work until the minted token expires (`ORRERY_TASKS__TOKEN
 | "Signed in as a different account" (`403`)                                                  | The Asterism sign-in in the link flow was a different user from the one who called the tool, or the identity check failed. | Use the same account; with identity binding on, check that the Vikunja user is the same person.                                                    |
 | Link fails after the Vikunja sign-in; `tasks` log says `vikunja link identity check failed` | The identity binding's check failed; the log's `reason` says which side.                                                   | See the reason table under [Optional: identity binding](#optional-identity-binding).                                                               |
 | Vikunja error about `redirect_uri` mismatch                                                 | `https://tasks.<ORRERY_DOMAIN>/link/callback/backend` is not an allowed redirect URI of Vikunja's provider.                | Add it exactly (strict match).                                                                                                                     |
-| Asterism error about `redirect_uri` at the identity step                                    | The "Orrery link" client lacks `.../link/callback/identity`.                                                               | Add it in Asterism's admin UI; it must match exactly.                                                                                              |
+| Worker exits at start saying `ORRERY_LINK_CLIENT_ID is no longer used`                      | The retired variable is still in `.env`.                                                                                   | Remove it. See [Upgrading from an earlier version](#upgrading-from-an-earlier-version).                                                            |
 | Worker exits at start with a `ConfigError`                                                  | A variable is missing or invalid. All problems are listed together, with did-you-mean hints for mistyped names.            | `docker compose logs tasks` and fix `.env`. See [Startup order](/orrery/guide/running/#startup-order).                                             |
 | `NOAUTH` or `WRONGPASS` in a log                                                            | A secret is unreadable or does not match `users.acl`.                                                                      | Check owners and modes (the `chown` note under [Secrets](#secrets)). If you changed a password file, run `./setup.sh` and recreate the containers. |
 | Traefik logs `WatchTree channel is closed`                                                  | Traefik cannot read a key under `traefik/` (a key it is not allowed to read, or a malformed one).                          | `./routes.sh --show`; remove any stray key with `--remove`. Keys Orrery writes are all readable by Traefik's user.                                 |
@@ -346,6 +331,20 @@ docker compose up -d
 ```
 
 If you pin `ORRERY_IMAGE` to a tag, change it first. On stop the worker deregisters, waits to drain, aborts what is still running and exits (see [Shutdown and timeouts](/orrery/guide/running/#shutdown-and-timeouts)); compose gives it 45 seconds, more than the default 30 second limit. With one worker there is a short gap while it restarts, during which Traefik answers `503`.
+
+### Upgrading from an earlier version
+
+Deployments from before the link client became a served document (CIMD) and the worker began publishing scope descriptions need these one-time changes:
+
+1. Remove `ORRERY_LINK_CLIENT_ID` from `.env`. Startup fails while it is set.
+2. Once a link works through the new client, delete the "Orrery link" static client in Asterism's admin UI. Users see the link consent screen once more, because the client id changed.
+3. Re-approve the module's resource server in Asterism once (the `resource-server approve` command above). A changed scope description waits for the operator.
+4. Descriptions set earlier with `resource-server policy ... --description` are operator overrides and keep winning. Clear them to show the published text:
+
+```sh
+docker compose exec asterism asterism-cli resource-server policy https://tasks.mcp.example.com/mcp tasks.read --no-description
+docker compose exec asterism asterism-cli resource-server policy https://tasks.mcp.example.com/mcp tasks.write --no-description
+```
 
 Back up two things:
 
