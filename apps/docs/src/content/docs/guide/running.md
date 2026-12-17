@@ -92,12 +92,12 @@ Modules add their own `ORRERY_<NAME>__<key>` variables through [`configure`](/or
 
 ## Routes
 
-Each module server listens on its own port:
+Each module server listens on its own port. Behind that port, the kit runs fastmcp on `127.0.0.1` with a random port and puts a thin front listener on the configured `HOST`/`PORT`. The front passes every request through unchanged except the metadata response below. fastmcp's own startup line therefore shows a `127.0.0.1` address that isn't reachable from outside the container; that's expected. If the front can't reach fastmcp it answers `502` with `{"error":"upstream unavailable"}` and logs `front: upstream request failed`.
 
 - `<MCP_PATH>` (default `/mcp`): MCP over stateless HTTP. A bearer token is required, and `Host` and `Origin` must match the public hostname. The Origin check is hostname-only (fastmcp), so an Origin on a different port of the same host passes it; the bearer token is still required.
 - `/health`: liveness probe, no auth.
 - `/link`, `/link/start`, `/link/client.json`, `/link/callback/identity`, `/link/callback/backend`: account linking, see [Linking accounts](/orrery/guide/linking/). `/link/client.json` is the link client's metadata document. Only `GET /link` answers `501` when linking is not configured (no Valkey and no test store); the other `/link` paths return `404` then.
-- RFC 9728 protected-resource metadata: served by fastmcp's auth provider (module scope names in `scopes_supported`, followed by `offline_access` so clients that request exactly the listed scopes get a refresh token from Asterism; and `asterism_scopes`, each scope's name and description, which Asterism shows on its consent screen). The edge app serves the public metadata.
+- RFC 9728 protected-resource metadata: served by fastmcp (module scope names in `scopes_supported`, followed by `offline_access` so clients that request exactly the listed scopes get a refresh token from Asterism). The kit's front listener adds `asterism_scopes`, each scope's name and description, which Asterism shows on its consent screen. If the response can't be enriched safely (not a JSON object, encoded, larger than 64 KiB, or already carrying `asterism_scopes`), it is passed through unchanged and the worker logs `front: metadata response passed through without enrichment` with a `reason`.
 
 ## Startup order
 

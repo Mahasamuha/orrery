@@ -1,4 +1,8 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import http from 'node:http';
+import net from 'node:net';
+import type { AddressInfo } from 'node:net';
+import type { FastMCP } from '@prefecthq/fastmcp-ts/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { defineModule } from '../manifest.js';
 import { OrreryModule } from '../module.js';
@@ -7,7 +11,9 @@ import type { AsterismClient } from '../link/asterism-client.js';
 import type { HttpTestServer, HttpTestServerOptions } from '../testing/index.js';
 import { mcpHeaders } from '../testing/rpc.js';
 import { OrreryTool } from '../tool.js';
-import type { ScopeDefinition } from '../types.js';
+import type { OrreryLogger, ScopeDefinition } from '../types.js';
+import { listenModule } from './listen.js';
+import type { ListeningModule } from './listen.js';
 
 class FakeModule extends OrreryModule<object> {
   readonly name = 'fake';
@@ -103,7 +109,7 @@ describe('listenModule through the front', () => {
       path: '/link/client.json',
       headers: { host: 'evil.example' },
     });
-    expect(evil.status).toBeGreaterThanOrEqual(400);
+    expect(evil.status).toBe(400);
   });
 
   it('runs a tool call with a valid token', async () => {
@@ -114,5 +120,158 @@ describe('listenModule through the front', () => {
       { token: s.issue({ sub: 'user-1', scopes: ['fake.read'] }) },
     );
     expect(res.outcome).toMatchObject({ kind: 'result', isError: false });
+  });
+});
+
+const silentLog: OrreryLogger = {
+  debug: () => undefined,
+  info: () => undefined,
+  warn: () => undefined,
+  error: () => undefined,
+  child: () => silentLog,
+};
+
+interface FakeFastMcp {
+  server: FastMCP;
+  close: ReturnType<typeof vi.fn>;
+  loopbackPort: () => number;
+}
+
+/** A FastMCP-shaped stand-in: a loopback server whose responses stay open until `close()`. */
+function fakeFastMcp(
+  opts: {
+    run?: () => Promise<void>;
+    noAddress?: boolean;
+    closeError?: Error;
+    holdOpen?: boolean;
+  } = {},
+): FakeFastMcp {
+  const held: http.ServerResponse[] = [];
+  const inner = http.createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write('data: one\n\n');
+    if (opts.holdOpen === true) held.push(res);
+    else res.end();
+  });
+  let bound = false;
+  let lastPort = 0;
+  const close = vi.fn(async () => {
+    for (const r of held) r.end();
+    inner.closeAllConnections();
+    if (bound) {
+      await new Promise<void>((resolve) => {
+        inner.close(() => {
+          resolve();
+        });
+      });
+    }
+    if (opts.closeError !== undefined) throw opts.closeError;
+  });
+  const server = {
+    async run() {
+      if (opts.run !== undefined) {
+        await opts.run();
+        return;
+      }
+      await new Promise<void>((resolve) => {
+        inner.listen(0, '127.0.0.1', () => {
+          bound = true;
+          lastPort = (inner.address() as AddressInfo).port;
+          resolve();
+        });
+      });
+    },
+    get address() {
+      return opts.noAddress === true ? null : { port: (inner.address() as AddressInfo).port };
+    },
+    close,
+  } as unknown as FastMCP;
+  return { server, close, loopbackPort: () => lastPort };
+}
+
+function listenOpts(port = 0) {
+  return {
+    host: '127.0.0.1',
+    port,
+    mcpPath: '/mcp',
+    publicUrl: 'https://orrery.test',
+    scopes: [],
+    log: silentLog,
+  };
+}
+
+function refuses(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const sock = net.connect(port, '127.0.0.1');
+    sock.once('connect', () => {
+      sock.destroy();
+      resolve(false);
+    });
+    sock.once('error', () => {
+      resolve(true);
+    });
+  });
+}
+
+describe('listenModule lifecycle', () => {
+  it('close() resolves while a proxied stream is open (FastMCP closing is what ends it)', async () => {
+    const fake = fakeFastMcp({ holdOpen: true });
+    const listening = await listenModule(fake.server, listenOpts());
+    await new Promise<void>((resolve, reject) => {
+      const req = http.request(
+        { host: '127.0.0.1', port: listening.port, path: '/sse', agent: false },
+        (res) => {
+          res.once('data', () => {
+            resolve();
+          });
+          res.on('error', () => undefined);
+          res.on('aborted', () => undefined);
+        },
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    await listening.close();
+    expect(fake.close).toHaveBeenCalledTimes(1);
+  }, 2000);
+
+  it('closes FastMCP and frees the loopback port when the front cannot bind', async () => {
+    const blocker = net.createServer();
+    await new Promise<void>((r) => blocker.listen(0, '127.0.0.1', r));
+    const taken = (blocker.address() as AddressInfo).port;
+    const fake = fakeFastMcp();
+    try {
+      await expect(listenModule(fake.server, listenOpts(taken))).rejects.toMatchObject({
+        code: 'EADDRINUSE',
+      });
+    } finally {
+      await new Promise<void>((r) =>
+        blocker.close(() => {
+          r();
+        }),
+      );
+    }
+    expect(fake.close).toHaveBeenCalledTimes(1);
+    expect(await refuses(fake.loopbackPort())).toBe(true);
+  });
+
+  it('rethrows the run() error, not a close error, and still closes', async () => {
+    const boom = new Error('run failed');
+    const fake = fakeFastMcp({ run: () => Promise.reject(boom), closeError: new Error('close') });
+    await expect(listenModule(fake.server, listenOpts())).rejects.toBe(boom);
+    expect(fake.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects and closes when FastMCP reports no address', async () => {
+    const fake = fakeFastMcp({ noAddress: true });
+    await expect(listenModule(fake.server, listenOpts())).rejects.toThrow(/bound address/);
+    expect(fake.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('surfaces a FastMCP close failure but still stops the front', async () => {
+    const fake = fakeFastMcp({ closeError: new Error('close failed') });
+    const listening: ListeningModule = await listenModule(fake.server, listenOpts());
+    await expect(listening.close()).rejects.toThrow('close failed');
+    expect(await refuses(listening.port)).toBe(true);
   });
 });

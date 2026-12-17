@@ -439,10 +439,13 @@ describe('startOrrery over HTTP', () => {
 
       const meta = await fetch(`${baseUrl(port)}/.well-known/oauth-protected-resource/mcp`);
       expect(meta.status).toBe(200);
-      expect(await meta.json()).toMatchObject({
+      const metaBody = (await meta.json()) as Record<string, unknown>;
+      expect(metaBody).toMatchObject({
         resource: `${baseUrl(port)}/mcp`,
         authorization_servers: ['https://asterism.example.test'],
       });
+      expect(metaBody['asterism_scopes']).toEqual([{ name: `${name}.read`, description: 'read' }]);
+      expect(JSON.stringify(metaBody['asterism_scopes'])).not.toContain('offline_access');
     }
   });
 });

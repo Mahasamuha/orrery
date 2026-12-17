@@ -1,4 +1,5 @@
 import http from 'node:http';
+import net from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createCapturingLogger } from '../testing/capturing-logger.js';
@@ -228,6 +229,55 @@ describe('proxying', () => {
   });
 });
 
+describe('request framing', () => {
+  it('does not let a chunked GET body become a second upstream request', async () => {
+    const received: Buffer[] = [];
+    const socks: net.Socket[] = [];
+    const upstream = net.createServer((sock) => {
+      socks.push(sock);
+      sock.on('data', (c) => {
+        received.push(c);
+        sock.write('HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n');
+      });
+      sock.on('error', () => undefined);
+    });
+    await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r));
+    cleanups.push(
+      () =>
+        new Promise<void>((r) => {
+          upstream.close(() => {
+            r();
+          });
+          for (const sk of socks) sk.destroy();
+        }),
+    );
+    const { port } = await setup(() => undefined, (upstream.address() as AddressInfo).port);
+
+    const smuggled = 'GET /smuggled HTTP/1.1\r\nHost: evil\r\n\r\n';
+    const payload =
+      'GET / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n' +
+      `${smuggled.length.toString(16)}\r\n${smuggled}\r\n0\r\n\r\n`;
+    const client = net.connect(port, '127.0.0.1');
+    await new Promise<void>((resolve) => {
+      client.once('data', () => {
+        resolve();
+      });
+      client.write(payload);
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    client.destroy();
+
+    const text = Buffer.concat(received).toString('latin1');
+    const headEnd = text.indexOf('\r\n\r\n') + 4;
+    const head = text.slice(0, headEnd);
+    // Exactly one request head, and the smuggled bytes sit inside chunk framing, not after it.
+    expect(head.match(/^(GET|POST|HEAD|PUT|DELETE|OPTIONS) /gm)).toHaveLength(1);
+    expect(head).toMatch(/^GET \/ HTTP\/1\.1/);
+    expect(head).toMatch(/transfer-encoding: chunked/i);
+    expect(text.slice(headEnd)).toBe(`${smuggled.length.toString(16)}\r\n${smuggled}\r\n0\r\n\r\n`);
+  });
+});
+
 describe('metadata enrichment', () => {
   it('adds members, keeps other headers, sets content-length', async () => {
     const original = JSON.stringify({ resource: 'https://r.example', scopes: ['a'] });
@@ -302,5 +352,126 @@ describe('metadata enrichment', () => {
     expect(reply.body.toString()).toBe(body);
     expect(cap.entries).toHaveLength(1);
     expect(cap.entries[0]?.fields).toMatchObject({ reason: 'too large' });
+  });
+
+  function paddedJson(totalBytes: number): string {
+    const overhead = Buffer.byteLength('{"pad":""}');
+    return `{"pad":"${'x'.repeat(totalBytes - overhead)}"}`;
+  }
+
+  it('enriches a body of exactly 64 KiB without a warn', async () => {
+    const body = paddedJson(65536);
+    expect(Buffer.byteLength(body)).toBe(65536);
+    const { port, cap } = await setup(json(body));
+    const reply = await send(port, { path: META });
+    expect(JSON.parse(reply.body.toString())).toMatchObject(MEMBERS);
+    expect(cap.entries).toHaveLength(0);
+  });
+
+  it('passes a body of 64 KiB + 1 through byte-identical with a too-large warn', async () => {
+    const body = paddedJson(65537);
+    const { port, cap } = await setup(json(body));
+    const reply = await send(port, { path: META });
+    expect(reply.body.toString()).toBe(body);
+    expect(cap.entries).toHaveLength(1);
+    expect(cap.entries[0]?.fields).toMatchObject({ reason: 'too large' });
+  });
+
+  it('passes a large body written in many small chunks through byte-identical', async () => {
+    const body = paddedJson(100 * 1024);
+    const { port, cap } = await setup((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      for (let i = 0; i < body.length; i += 1000) res.write(body.slice(i, i + 1000));
+      res.end();
+    });
+    const reply = await send(port, { path: META });
+    expect(reply.body.toString()).toBe(body);
+    expect(cap.entries[0]?.fields).toMatchObject({ reason: 'too large' });
+  });
+
+  it('leaves HEAD on the metadata path untouched and silent', async () => {
+    const { port, cap } = await setup(json('{"a":1}'));
+    const reply = await send(port, { method: 'HEAD', path: META });
+    expect(reply.status).toBe(200);
+    expect(reply.body).toHaveLength(0);
+    expect(cap.entries).toHaveLength(0);
+  });
+
+  it('answers a chunked upstream with valid JSON, a content-length and no transfer-encoding', async () => {
+    const { port } = await setup((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.write('{"a":');
+      res.write('1}');
+      res.end();
+    });
+    const reply = await send(port, { path: META });
+    const parsed = JSON.parse(reply.body.toString()) as unknown;
+    expect(parsed).toEqual({ a: 1, ...MEMBERS });
+    expect(reply.headers['content-length']).toBe(String(reply.body.length));
+    expect(reply.headers['transfer-encoding']).toBeUndefined();
+  });
+
+  it('never delivers truncated JSON as a 200 when upstream dies while buffering', async () => {
+    const { port } = await setup((req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json', 'content-length': '100' });
+      res.write('{"a"');
+      setTimeout(() => req.socket.destroy(), 20);
+    });
+    const outcome = await send(port, { path: META }).then(
+      (r) => `status ${String(r.status)}`,
+      () => 'socket error',
+    );
+    expect(outcome).toBe('status 502');
+  });
+
+  it('cleans up when the client aborts while metadata is buffering', async () => {
+    const uncaught: unknown[] = [];
+    const sentinel = (e: unknown): void => {
+      uncaught.push(e);
+    };
+    process.on('uncaughtException', sentinel);
+    try {
+      let upstreamClosed: () => void = () => undefined;
+      const closed = new Promise<void>((resolve) => {
+        upstreamClosed = resolve;
+      });
+      const { port } = await setup((req, res) => {
+        req.on('close', upstreamClosed);
+        res.writeHead(200, { 'content-type': 'application/json', 'content-length': '100' });
+        res.write('{"a"');
+      });
+      const req = http.request({ host: '127.0.0.1', port, path: META, agent: false });
+      req.on('error', () => undefined);
+      req.end();
+      await new Promise((r) => setTimeout(r, 100));
+      req.destroy();
+      await closed;
+      await new Promise((r) => setTimeout(r, 50));
+      expect(uncaught).toEqual([]);
+    } finally {
+      process.off('uncaughtException', sentinel);
+    }
+  });
+});
+
+describe('response hop-by-hop headers', () => {
+  const upstreamHeaders = {
+    connection: 'x-foo',
+    'x-foo': '1',
+    'keep-alive': 'timeout=99',
+  };
+  it.each([
+    ['a plain path', '/plain', '{"a":1}'],
+    ['the enriched metadata path', META, '{"a":1}'],
+  ])('strips them on %s', async (_name, path, body) => {
+    const { port } = await setup((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json', ...upstreamHeaders });
+      res.end(body);
+    });
+    const reply = await send(port, { path });
+    const names = reply.rawHeaders.filter((_, i) => i % 2 === 0).map((n) => n.toLowerCase());
+    expect(names).not.toContain('x-foo');
+    // Node's own server may add a Keep-Alive of its own, but never the upstream's value.
+    expect(reply.headers['keep-alive'] ?? '').not.toContain('99');
   });
 });

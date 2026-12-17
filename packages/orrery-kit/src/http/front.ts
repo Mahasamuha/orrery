@@ -59,7 +59,13 @@ function forward(
     port: opts.upstream.port,
     method,
     path: url,
-    headers: stripHopByHop(req.rawHeaders),
+    // transfer-encoding is hop-by-hop and stripped, but a body that arrived chunked must still be
+    // framed upstream; Node only chunks by default for methods that normally carry a body, so a
+    // chunked GET would otherwise reach the shared keep-alive socket unframed (request smuggling).
+    headers:
+      req.headers['transfer-encoding'] === undefined
+        ? stripHopByHop(req.rawHeaders)
+        : [...stripHopByHop(req.rawHeaders), 'transfer-encoding', 'chunked'],
     agent,
   });
 

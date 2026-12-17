@@ -26,7 +26,7 @@ export interface ListenModuleOptions {
 export interface ListeningModule {
   /** The port the front is bound to. */
   readonly port: number;
-  /** Stops the front, then FastMCP. */
+  /** Stops the front and FastMCP together; rejects with the first failure. */
   close(): Promise<void>;
 }
 
@@ -77,9 +77,10 @@ export async function listenModule(
     return {
       port,
       async close() {
-        // Like FastMCP's own close, this waits for in-flight requests (a long-lived SSE stream
-        // would hold it open); callers bound it with their own shutdown deadline.
-        const closed = new Promise<void>((resolve, reject) => {
+        // FastMCP's close is what ends its long-lived streams (e.g. `subscriptions/listen` SSE), and
+        // the front waits for in-flight proxied responses, so the two must close concurrently:
+        // closing the front first would wait forever on a stream only FastMCP's close ends.
+        const frontClosed = new Promise<void>((resolve, reject) => {
           front.close((err) => {
             if (err === undefined) resolve();
             else reject(err);
@@ -87,10 +88,10 @@ export async function listenModule(
         });
         front.closeIdleConnections();
         try {
-          await closed;
+          const results = await Promise.allSettled([frontClosed, server.close()]);
+          for (const r of results) if (r.status === 'rejected') throw r.reason;
         } finally {
           agent.destroy();
-          await server.close();
         }
       },
     };

@@ -106,6 +106,17 @@ describe('loadManifest', () => {
     expect(loaded.tools.map((t) => t.name)).toEqual(['list_tasks', 'create_task']);
   });
 
+  it('accepts the maximum scope count and description length', () => {
+    const scopes = Array.from({ length: 50 }, (_, i) => ({
+      name: i === 0 ? 'tasks.read' : `tasks.s${String(i)}`,
+      description: 'x'.repeat(300),
+    }));
+    const loaded = loadManifest(
+      defineModule({ module: moduleWith({ scopes }), tools: [ListTasks] }),
+    );
+    expect(loaded.module.scopes).toHaveLength(50);
+  });
+
   it.each([
     ['bad module name', moduleWith({ name: 'Tasks!' }), [ListTasks], /module.*name/],
     ['empty displayName', moduleWith({ displayName: ' ' }), [ListTasks], /displayName/],
