@@ -125,7 +125,7 @@ function options(manifest: ModuleManifest, env: Record<string, string>): StartOp
         issuer: ISSUER,
         audience: config.audience,
         publicUrl: config.publicUrl,
-        scopesSupported: ['alpha.read'],
+        scopes: [{ name: 'alpha.read', description: 'Read' }],
         verifier: goodVerifier(),
       }),
   };

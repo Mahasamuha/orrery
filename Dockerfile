@@ -11,6 +11,8 @@ WORKDIR /repo
 
 # Manifests first so the dependency layer is cached until a package.json or the lockfile changes.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+# Local dependency patches (pnpm.patchedDependencies); install fails without them.
+COPY patches patches/
 COPY apps/worker/package.json apps/worker/
 COPY packages/orrery-kit/package.json packages/orrery-kit/
 COPY modules/tasks/package.json modules/tasks/

@@ -277,7 +277,7 @@ export async function createHttpTestServer<B>(
       issuer,
       audience: config.audience,
       publicUrl,
-      scopesSupported: loaded.module.scopes.map((s) => s.name),
+      scopes: loaded.module.scopes,
       resourceName: loaded.module.displayName,
       verifier,
     }),

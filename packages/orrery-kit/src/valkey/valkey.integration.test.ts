@@ -494,7 +494,7 @@ describe.skipIf(!process.env['ORRERY_IT_VALKEY_URL'])('Valkey integration', () =
             issuer: 'https://asterism.example.test',
             audience: config.audience,
             publicUrl: config.publicUrl,
-            scopesSupported: ['tasks.read'],
+            scopes: [{ name: 'tasks.read', description: 'Read tasks' }],
             verifier: verifier(tokens),
           }),
       });

@@ -182,7 +182,7 @@ export interface ToolContext<B> {
 export interface ScopeDefinition {
   /** e.g. `tasks.read` */
   readonly name: string;
-  /** What the scope grants, in plain words; the edge publishes it as `asterism_scopes`. */
+  /** What the scope grants, in plain words; the worker publishes it as `asterism_scopes` in its resource metadata. */
   readonly description: string;
 }
 

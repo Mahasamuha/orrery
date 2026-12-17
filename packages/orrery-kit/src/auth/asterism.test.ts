@@ -106,7 +106,10 @@ describe('createAsterismAuth', () => {
     issuer: 'https://auth.example.com',
     audience: 'https://tasks.example.com/mcp',
     publicUrl: 'https://tasks.example.com',
-    scopesSupported: ['tasks.read', 'tasks.write'],
+    scopes: [
+      { name: 'tasks.read', description: 'Read tasks' },
+      { name: 'tasks.write', description: 'Create and edit tasks' },
+    ],
   };
 
   it('advertises protected resource metadata', () => {
@@ -125,10 +128,26 @@ describe('createAsterismAuth', () => {
     expect(auth.protectedResource.resourceName).toBe('Tasks');
   });
 
+  it('publishes scope names and descriptions as asterism_scopes', () => {
+    const auth = createAsterismAuth({
+      ...base,
+      verifier: fakeVerifier(() => Promise.resolve(makePrincipal())),
+    });
+    expect(auth.protectedResource.extraMetadata).toEqual({
+      asterism_scopes: [
+        { name: 'tasks.read', description: 'Read tasks' },
+        { name: 'tasks.write', description: 'Create and edit tasks' },
+      ],
+    });
+  });
+
   it('lists offline_access once, last, even if the caller supplies it', () => {
     const auth = createAsterismAuth({
       ...base,
-      scopesSupported: ['offline_access', 'tasks.read'],
+      scopes: [
+        { name: 'offline_access', description: 'Refresh' },
+        { name: 'tasks.read', description: 'Read tasks' },
+      ],
       verifier: fakeVerifier(() => Promise.resolve(makePrincipal())),
     });
     expect(auth.protectedResource.scopesSupported).toEqual(['tasks.read', 'offline_access']);

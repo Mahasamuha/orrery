@@ -2,3 +2,5 @@ packages:
   - 'apps/*'
   - 'packages/*'
   - 'modules/*'
+patchedDependencies:
+  '@prefecthq/fastmcp-ts@1.17.0': patches/@prefecthq__fastmcp-ts@1.17.0.patch

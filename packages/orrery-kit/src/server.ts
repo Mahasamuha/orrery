@@ -92,7 +92,7 @@ export function buildModuleServer<B>(
       issuer: deps.asterismIssuer,
       audience: config.audience,
       publicUrl: config.publicUrl,
-      scopesSupported: module.scopes.map((s) => s.name),
+      scopes: module.scopes,
       resourceName: module.displayName,
     });
 

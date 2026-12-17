@@ -4,6 +4,11 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  '@prefecthq/fastmcp-ts@1.17.0':
+    hash: 42ea66c2ae5f355c7bd1ee11222c3cbcc80fb56310723444e82bc8253d727804
+    path: patches/@prefecthq__fastmcp-ts@1.17.0.patch
+
 importers:
 
   .:
@@ -95,7 +100,7 @@ importers:
         version: 1.10.0
       '@prefecthq/fastmcp-ts':
         specifier: 1.17.0
-        version: 1.17.0(@opentelemetry/api@1.10.0)
+        version: 1.17.0(patch_hash=42ea66c2ae5f355c7bd1ee11222c3cbcc80fb56310723444e82bc8253d727804)(@opentelemetry/api@1.10.0)
       '@standard-schema/spec':
         specifier: ^1.1.0
         version: 1.1.0
@@ -3567,7 +3572,7 @@ snapshots:
 
   '@pinojs/redact@0.4.0': {}
 
-  '@prefecthq/fastmcp-ts@1.17.0(@opentelemetry/api@1.10.0)':
+  '@prefecthq/fastmcp-ts@1.17.0(patch_hash=42ea66c2ae5f355c7bd1ee11222c3cbcc80fb56310723444e82bc8253d727804)(@opentelemetry/api@1.10.0)':
     dependencies:
       '@clack/prompts': 1.9.0
       '@modelcontextprotocol/client': 2.4.0

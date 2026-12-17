@@ -189,7 +189,7 @@ function baseOptions(
         issuer: 'https://asterism.example.test',
         audience: config.audience,
         publicUrl: config.publicUrl,
-        scopesSupported: [`${config.name}.read`],
+        scopes: [{ name: `${config.name}.read`, description: 'Read' }],
         verifier: fakeVerifier(),
       }),
     registry,

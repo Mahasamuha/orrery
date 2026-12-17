@@ -1,0 +1,75 @@
+diff --git a/dist/server.d.ts b/dist/server.d.ts
+index 28037aa3015542eb82037b1cc91962c9d4c00e31..71c0a45353cf4ed733eed7341b201a1b9885a280 100644
+--- a/dist/server.d.ts
++++ b/dist/server.d.ts
+@@ -1622,6 +1622,13 @@ interface RemoteAuthOptions<V extends TokenVerifier | RequestVerifier> {
+     resourceName?: string;
+     /** URL of documentation for this server. */
+     resourceDocumentation?: string | URL;
++    /**
++     * Additional RFC 9728 metadata members to publish. RFC 9728 (sections 2 and 3.2) allows
++     * extension parameters and clients ignore ones they do not know. Keys fastmcp writes itself
++     * (`resource`, `authorization_servers`, `scopes_supported`, `bearer_methods_supported`,
++     * `resource_name`, `resource_documentation`) are rejected.
++     */
++    extraMetadata?: Readonly<Record<string, unknown>>;
+ }
+ /** Validated protected-resource settings that `run()` serves as metadata. */
+ interface ProtectedResourceConfig {
+@@ -1630,6 +1637,7 @@ interface ProtectedResourceConfig {
+     readonly scopesSupported?: readonly string[];
+     readonly resourceName?: string;
+     readonly resourceDocumentation?: string;
++    readonly extraMetadata?: Readonly<Record<string, unknown>>;
+ }
+ /** A verifier that also carries {@link ProtectedResourceConfig}. */
+ type RemoteAuthProvider<V extends TokenVerifier | RequestVerifier> = V & {
+diff --git a/dist/server.js b/dist/server.js
+index 15049953bda629805ca47ce11a986609de737827..3e0d7384f540aca90ccf1e6bf2e0042a19db14ef 100644
+--- a/dist/server.js
++++ b/dist/server.js
+@@ -296,6 +296,14 @@ function parseHttpUrl(value, option) {
+   }
+   return url;
+ }
++var RESERVED_METADATA_KEYS = /* @__PURE__ */ new Set([
++  "resource",
++  "authorization_servers",
++  "scopes_supported",
++  "bearer_methods_supported",
++  "resource_name",
++  "resource_documentation"
++]);
+ function remoteAuth(options) {
+   const { verifier } = options;
+   const baseUrl = parseHttpUrl(options.baseUrl, "baseUrl");
+@@ -326,12 +334,18 @@ function remoteAuth(options) {
+       );
+     }
+   }
++  for (const key of Object.keys(options.extraMetadata ?? {})) {
++    if (RESERVED_METADATA_KEYS.has(key)) {
++      throw new Error(`remoteAuth: extraMetadata must not set "${key}"; it is written by fastmcp`);
++    }
++  }
+   const protectedResource = {
+     baseUrl,
+     authorizationServers,
+     ...options.scopesSupported && { scopesSupported: [...options.scopesSupported] },
+     ...options.resourceName !== void 0 && { resourceName: options.resourceName },
+-    ...resourceDocumentation !== void 0 && { resourceDocumentation }
++    ...resourceDocumentation !== void 0 && { resourceDocumentation },
++    ...options.extraMetadata !== void 0 && { extraMetadata: { ...options.extraMetadata } }
+   };
+   if (isRequestVerifier(verifier)) {
+     return { verifyRequest: (request) => verifier.verifyRequest(request), protectedResource };
+@@ -359,7 +373,8 @@ function protectedResourceRoute(config, mcpPath) {
+       ...config.resourceName !== void 0 && { resource_name: config.resourceName },
+       ...config.resourceDocumentation !== void 0 && {
+         resource_documentation: config.resourceDocumentation
+-      }
++      },
++      ...config.extraMetadata
+     }
+   };
+ }

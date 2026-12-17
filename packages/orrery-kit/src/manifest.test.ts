@@ -157,6 +157,23 @@ describe('loadManifest', () => {
       /non-empty description/,
     ],
     [
+      'scope description too long',
+      moduleWith({ scopes: [{ name: 'tasks.read', description: 'x'.repeat(301) }] }),
+      [ListTasks],
+      /scope "tasks.read" description must be at most 300 characters/,
+    ],
+    [
+      'too many scopes',
+      moduleWith({
+        scopes: Array.from({ length: 51 }, (_, i) => ({
+          name: `tasks.s${String(i)}`,
+          description: 'a',
+        })),
+      }),
+      [ListTasks],
+      /at most 50 scopes are allowed/,
+    ],
+    [
       'settings not an object',
       moduleWith({ settings: 'x' }),
       [ListTasks],

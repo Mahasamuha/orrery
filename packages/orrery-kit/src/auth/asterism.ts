@@ -6,7 +6,7 @@ import type { Principal, Verifier } from '@mahasamuha/asterism-verify';
 import { VerificationUnavailableError, remoteAuth } from '@prefecthq/fastmcp-ts/server';
 import type { AccessToken, RemoteAuthProvider, TokenVerifier } from '@prefecthq/fastmcp-ts/server';
 
-import type { OrreryUser } from '../types.js';
+import type { OrreryUser, ScopeDefinition } from '../types.js';
 
 /** Maps an Asterism Principal onto fastmcp's AccessToken. `sub` is written last so claims can't override it. */
 export function toAccessToken(token: string, principal: Principal): AccessToken {
@@ -53,13 +53,15 @@ export interface AsterismAuthOptions {
   /** Public base URL clients use (no MCP path). */
   publicUrl: string;
   /**
-   * Module scope names published as `scopes_supported` in the resource metadata and the
-   * `WWW-Authenticate` challenge. `offline_access` is always appended (any caller-supplied copy is
-   * moved to the end): Asterism issues a refresh token only when the client asks for it, and
-   * clients such as Claude.ai request exactly the listed scopes. It is advertisement only; tokens
-   * without it are accepted and tools enforce their own `requiredScopes`.
+   * The module's scopes. Names are published as `scopes_supported` in the resource metadata and
+   * the `WWW-Authenticate` challenge; names and descriptions are also published as
+   * `asterism_scopes` so Asterism can show them on its consent screen. `offline_access` is always
+   * appended to `scopes_supported` (any caller-supplied copy is moved to the end): Asterism issues
+   * a refresh token only when the client asks for it, and clients such as Claude.ai request
+   * exactly the listed scopes. It is advertisement only; tokens without it are accepted and tools
+   * enforce their own `requiredScopes`.
    */
-  scopesSupported: readonly string[];
+  scopes: readonly ScopeDefinition[];
   /** Human-readable resource name published in the resource metadata. */
   resourceName?: string;
   /** Injected verifier (tests); defaults to a JWKS-backed one for issuer/audience. */
@@ -78,7 +80,15 @@ export function createAsterismAuth(opts: AsterismAuthOptions): RemoteAuthProvide
     verifier,
     authorizationServers: [opts.issuer],
     baseUrl: opts.publicUrl,
-    scopesSupported: [...opts.scopesSupported.filter((s) => s !== OFFLINE_ACCESS), OFFLINE_ACCESS],
+    scopesSupported: [
+      ...opts.scopes.map((s) => s.name).filter((n) => n !== OFFLINE_ACCESS),
+      OFFLINE_ACCESS,
+    ],
+    extraMetadata: {
+      asterism_scopes: opts.scopes
+        .filter((s) => s.name !== OFFLINE_ACCESS)
+        .map((s) => ({ name: s.name, description: s.description })),
+    },
     ...(opts.resourceName !== undefined ? { resourceName: opts.resourceName } : {}),
   });
 }
