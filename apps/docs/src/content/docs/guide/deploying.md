@@ -69,7 +69,7 @@ This comes before configuring Orrery: none of it needs Orrery running, and it pr
 
 ### Asterism's upstream provider
 
-This already exists if Asterism works. Orrery adds two requirements, both from the upstream OIDC provider section of [Asterism's deployment notes](https://github.com/Mahasamuha/asterism-proxy/blob/main/docs/deployment.md):
+This already exists if Asterism works. Orrery adds two requirements, both from the upstream OIDC provider section of [Asterism's deployment notes](https://github.com/Mahasamuha/asterism/blob/main/docs/deployment.md):
 
 - The provider must issue refresh tokens to Asterism. Asterism asks for `offline_access` and redeems the provider's refresh token whenever a client refreshes. Without that, every refresh fails and users are asked to sign in again constantly.
 - If you use the [identity binding](#optional-identity-binding), the provider must emit one extra claim holding a stable user id.
@@ -269,13 +269,13 @@ Traefik's access log (enabled in the compose file, to the container's stdout) re
 Asterism only issues tokens for resource servers an admin has approved. The identifier is the module's audience, `https://tasks.<ORRERY_DOMAIN>/mcp`. Run the command inside Asterism's container:
 
 ```sh
-docker compose exec asterism-proxy asterism-cli resource-server approve https://tasks.mcp.example.com/mcp
+docker compose exec asterism asterism-cli resource-server approve https://tasks.mcp.example.com/mcp
 ```
 
 (Run it from Asterism's own compose directory, and use its real service name.) With the [identity binding](#optional-identity-binding), release its claim in the same command, using the claim name you chose there:
 
 ```sh
-docker compose exec asterism-proxy asterism-cli resource-server approve https://tasks.mcp.example.com/mcp --release-claims orrery_uid
+docker compose exec asterism asterism-cli resource-server approve https://tasks.mcp.example.com/mcp --release-claims orrery_uid
 ```
 
 On an already approved server, `resource-server set <identifier> --release-claims orrery_uid` does the same. Users who consented before the claim was released must consent again, which means revoking their grant at Asterism's `/grants`.
@@ -287,8 +287,8 @@ Asterism's checks: the metadata's `resource` equals the identifier exactly, and 
 Workers publish scope names without descriptions (that comes from the edge app, which does not exist yet), and the consent page shows descriptions. Set them yourself:
 
 ```sh
-docker compose exec asterism-proxy asterism-cli resource-server policy https://tasks.mcp.example.com/mcp tasks.read --description 'Read your Vikunja projects and tasks'
-docker compose exec asterism-proxy asterism-cli resource-server policy https://tasks.mcp.example.com/mcp tasks.write --description 'Create and update your Vikunja tasks'
+docker compose exec asterism asterism-cli resource-server policy https://tasks.mcp.example.com/mcp tasks.read --description 'Read your Vikunja projects and tasks'
+docker compose exec asterism asterism-cli resource-server policy https://tasks.mcp.example.com/mcp tasks.write --description 'Create and update your Vikunja tasks'
 ```
 
 The worker also lists `offline_access` in `scopes_supported`. Clients such as Claude.ai request exactly what is listed, so listing it is what gets them a refresh token and keeps them connected. Asterism treats it as a hint only; it does not appear among the scopes.
