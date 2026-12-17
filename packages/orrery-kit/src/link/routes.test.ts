@@ -14,7 +14,7 @@ import type {
   OrreryLogger,
 } from '../types.js';
 import type { AsterismClient } from './asterism-client.js';
-import { createLinkRoutes } from './routes.js';
+import { createLinkRoutes, linkClientId } from './routes.js';
 import { challengeFor } from './pkce.js';
 import { CredentialUnreadableError } from '../valkey/credential-store.js';
 
@@ -114,7 +114,6 @@ function setup(
     credentials,
     verifier,
     asterism,
-    clientId: 'orrery',
     flowTtlMs: 600_000,
     log: overrides.logger ?? cap.logger,
   });
@@ -183,6 +182,39 @@ async function identityDone(c: Ctx, sub = 'user-1') {
   return { res, cookie: cookieOf(res), state, q: `?state=${state}` };
 }
 
+describe('GET /link/client.json', () => {
+  it('serves the CIMD document with the exact fields', async () => {
+    const c = setup();
+    const res = await c.call('/link/client.json');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('application/json');
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(res.headers.get('cache-control')).toBe('public, max-age=300');
+    expect(await res.json()).toEqual({
+      client_id: 'https://tasks.example.com/link/client.json',
+      client_name: 'Orrery Tasks account linking',
+      redirect_uris: ['https://tasks.example.com/link/callback/identity'],
+      grant_types: ['authorization_code'],
+      response_types: ['code'],
+      token_endpoint_auth_method: 'none',
+    });
+  });
+
+  it('has a client_id equal to the URL it is served from and used at authorize', async () => {
+    const c = setup();
+    const doc = (await (await c.call('/link/client.json')).json()) as { client_id: string };
+    expect(doc.client_id).toBe(`${ORIGIN}/link/client.json`);
+    expect(doc.client_id).toBe(linkClientId(ORIGIN));
+    expect(linkClientId(`${ORIGIN}/some/path/`)).toBe(doc.client_id);
+  });
+
+  it('contains no secret fields', async () => {
+    const c = setup();
+    const doc = (await (await c.call('/link/client.json')).json()) as Record<string, unknown>;
+    expect(Object.keys(doc).filter((k) => k.includes('secret'))).toEqual([]);
+  });
+});
+
 describe('GET /link', () => {
   it('shows the interstitial for a valid state without consuming it', async () => {
     const c = setup();
@@ -237,7 +269,7 @@ describe('POST /link/start', () => {
     const loc = new URL(res.headers.get('location') ?? '');
     expect(loc.origin + loc.pathname).toBe('https://auth.example.com/authorize');
     expect(loc.searchParams.get('response_type')).toBe('code');
-    expect(loc.searchParams.get('client_id')).toBe('orrery');
+    expect(loc.searchParams.get('client_id')).toBe(`${ORIGIN}/link/client.json`);
     expect(loc.searchParams.get('redirect_uri')).toBe(`${ORIGIN}/link/callback/identity`);
     expect(loc.searchParams.get('resource')).toBe(AUDIENCE);
     expect(loc.searchParams.get('code_challenge_method')).toBe('S256');
@@ -397,7 +429,7 @@ describe('GET /link/callback/identity', () => {
     );
     const exch = vi.mocked(c.exchange).mock.calls[0]?.[0];
     expect(exch).toMatchObject({
-      clientId: 'orrery',
+      clientId: `${ORIGIN}/link/client.json`,
       code: 'abc',
       redirectUri: `${ORIGIN}/link/callback/identity`,
       resource: AUDIENCE,
@@ -1128,13 +1160,14 @@ describe('request validation', () => {
     }
   });
 
-  it('declares the four routes', () => {
+  it('declares the five routes', () => {
     const c = setup();
     expect(c.routes.map((r) => r.path)).toEqual([
       '/link',
       '/link/start',
       '/link/callback/identity',
       '/link/callback/backend',
+      '/link/client.json',
     ]);
     // Both methods are registered so fastmcp never answers a mismatch itself.
     for (const r of c.routes) expect([...r.methods].sort()).toEqual(['GET', 'POST']);

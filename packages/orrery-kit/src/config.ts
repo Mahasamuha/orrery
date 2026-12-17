@@ -189,12 +189,20 @@ export const PROCESS_ENV_VARS: readonly string[] = [
   'ORRERY_SHUTDOWN_TIMEOUT_MS',
   'ORRERY_LOG_LEVEL',
   'ORRERY_VALKEY_URL',
-  'ORRERY_LINK_CLIENT_ID',
   'ORRERY_LINK_TTL_MS',
   'ORRERY_LINK_FLOW_TTL_MS',
   'ORRERY_WORKER_ID',
   'ORRERY_ADVERTISE_HOST',
 ];
+
+/**
+ * Process-wide variables that are no longer read. Setting one fails startup with the message
+ * given here, so a stale deployment cannot silently run with a different configuration.
+ */
+export const RETIRED_PROCESS_ENV_VARS: Readonly<Record<string, string>> = {
+  ORRERY_LINK_CLIENT_ID:
+    'ORRERY_LINK_CLIENT_ID is no longer used: the link client is now each module\'s <public URL>/link/client.json (CIMD). Remove it, and delete the "Orrery link" static client in Asterism once linking works.',
+};
 
 /**
  * Warnings (never failures) about `ORRERY_*` variables nothing will read: a variable without
@@ -209,7 +217,7 @@ export function unknownProcessEnvWarnings(env: Env, moduleNames: readonly string
     if (!envVar.startsWith('ORRERY_')) continue;
     const split = envVar.indexOf('__');
     if (split === -1) {
-      if (PROCESS_ENV_VARS.includes(envVar)) continue;
+      if (PROCESS_ENV_VARS.includes(envVar) || envVar in RETIRED_PROCESS_ENV_VARS) continue;
       // Pre-rename single-underscore form (ORRERY_TASKS_PORT): prefer the longest module match.
       const legacy = moduleNames
         .map(envPrefix)
@@ -378,7 +386,9 @@ export function parseRuntimeConfig(env: Env, available: readonly string[]): Orre
   const valkeyUrl = valkeyRaw ? parseValkeyUrl(valkeyRaw, problems) : undefined;
   const valkeyEnabled = valkeyRaw !== undefined && valkeyRaw !== '';
 
-  const linkClientId = env['ORRERY_LINK_CLIENT_ID']?.trim() || undefined;
+  for (const [name, message] of Object.entries(RETIRED_PROCESS_ENV_VARS)) {
+    if (env[name]?.trim()) problems.push(message);
+  }
   const linkTtlMs = parseTtlMs(env, 'ORRERY_LINK_TTL_MS', DEFAULT_LINK_TTL_MS, problems);
   const linkFlowTtlMs = parseTtlMs(
     env,
@@ -428,7 +438,6 @@ export function parseRuntimeConfig(env: Env, available: readonly string[]): Orre
     asterismIssuer,
     ...(valkeyUrl ? { valkeyUrl } : {}),
     modules,
-    ...(linkClientId !== undefined ? { linkClientId } : {}),
     linkTtlMs,
     linkFlowTtlMs,
     logLevel,

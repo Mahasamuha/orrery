@@ -57,7 +57,7 @@ export interface StartOptions {
   readonly linkIssuerFor?: (moduleName: string) => LinkIssuer;
   /**
    * Link state/flow store (tests). Default: the module's Valkey store. Setting it turns linking
-   * on even without Valkey, provided ORRERY_LINK_CLIENT_ID is set.
+   * on even without Valkey.
    */
   readonly linkStoreFor?: (moduleName: string) => LinkStore;
   /** Verifier for the /link identity token (tests). Default: asterism-verify for the module's audience. */
@@ -299,16 +299,6 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
     );
   }
 
-  const needsLinking = loadedModules.some(({ loaded }) =>
-    loaded.tools.some((t) => t.needsCredential),
-  );
-  const linkingPossible = config.valkeyUrl !== undefined || opts.linkStoreFor !== undefined;
-  if (needsLinking && linkingPossible && config.linkClientId === undefined) {
-    throw new ConfigError([
-      'ORRERY_LINK_CLIENT_ID is required: a selected module has tools that need a linked account',
-    ]);
-  }
-
   const openPorts = opts.openPorts ?? openModulePorts;
   if (config.valkeyUrl === undefined) {
     log.warn({}, 'ORRERY_VALKEY_URL not set: using stub credential store and worker registry');
@@ -426,7 +416,7 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
       const authOverride = opts.authFor?.(moduleConfig);
       const linkStore = opts.linkStoreFor?.(moduleName) ?? state.ports?.linkStore;
       const link: LinkDeps | undefined =
-        linkStore !== undefined && config.linkClientId !== undefined
+        linkStore !== undefined
           ? {
               store: linkStore,
               verifier:
@@ -438,7 +428,6 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
               asterism:
                 opts.asterismClientFor?.(moduleConfig) ??
                 createAsterismClient({ issuer: config.asterismIssuer }),
-              clientId: config.linkClientId,
               flowTtlMs: config.linkFlowTtlMs,
             }
           : undefined;

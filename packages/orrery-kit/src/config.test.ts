@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import {
   ConfigError,
   PROCESS_ENV_VARS,
+  RETIRED_PROCESS_ENV_VARS,
   envPrefix,
   parseRuntimeConfig,
   unknownProcessEnvWarnings,
@@ -421,34 +422,38 @@ describe('parseRuntimeConfig edge cases', () => {
 });
 
 describe('parseRuntimeConfig linking', () => {
-  it('defaults the TTLs and leaves the client id unset', () => {
+  it('defaults the TTLs', () => {
     const cfg = parseRuntimeConfig(base, available);
-    expect(cfg.linkClientId).toBeUndefined();
     expect(cfg.linkTtlMs).toBe(DEFAULT_LINK_TTL_MS);
     expect(cfg.linkFlowTtlMs).toBe(DEFAULT_LINK_FLOW_TTL_MS);
   });
 
-  it('reads the client id (trimmed) and TTL overrides', () => {
+  it('reads TTL overrides', () => {
     const cfg = parseRuntimeConfig(
       {
         ...base,
-        ORRERY_LINK_CLIENT_ID: '  orrery-link  ',
         ORRERY_LINK_TTL_MS: '1000',
         ORRERY_LINK_FLOW_TTL_MS: '2147483647',
       },
       available,
     );
     expect(cfg).toMatchObject({
-      linkClientId: 'orrery-link',
       linkTtlMs: 1000,
       linkFlowTtlMs: 2_147_483_647,
     });
   });
 
-  it('treats a blank client id as unset', () => {
-    expect(
+  it('fails when the retired ORRERY_LINK_CLIENT_ID is still set', () => {
+    expect(problemsFor({ ...base, ORRERY_LINK_CLIENT_ID: 'orrery-link' })).toEqual([
+      'ORRERY_LINK_CLIENT_ID is no longer used: the link client is now each module\'s <public URL>/link/client.json (CIMD). Remove it, and delete the "Orrery link" static client in Asterism once linking works.',
+    ]);
+  });
+
+  it('ignores a blank ORRERY_LINK_CLIENT_ID and does not warn about the retired name', () => {
+    expect(() =>
       parseRuntimeConfig({ ...base, ORRERY_LINK_CLIENT_ID: '  ' }, available),
-    ).not.toHaveProperty('linkClientId');
+    ).not.toThrow();
+    expect(unknownProcessEnvWarnings({ ORRERY_LINK_CLIENT_ID: 'x' }, ['tasks'])).toEqual([]);
   });
 
   it.each(['0', '-5', '1.5', 'abc', '2147483648'])('rejects TTL "%s"', (value) => {
@@ -516,7 +521,10 @@ describe('unknownProcessEnvWarnings', () => {
       const src = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8');
       for (const [, name] of src.matchAll(literal)) {
         if (name === undefined || name.includes('__') || name.endsWith('_')) continue;
-        expect(PROCESS_ENV_VARS, `${file}: ${name}`).toContain(name);
+        expect(
+          [...PROCESS_ENV_VARS, ...Object.keys(RETIRED_PROCESS_ENV_VARS)],
+          `${file}: ${name}`,
+        ).toContain(name);
       }
     }
   });

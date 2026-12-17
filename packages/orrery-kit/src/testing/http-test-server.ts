@@ -38,8 +38,6 @@ export interface HttpTestServerOptions {
     store?: LinkStore;
     /** Client for Asterism's token endpoint, typically a stub whose `exchangeCode` returns `server.issue({ sub })`. */
     asterism: AsterismClient;
-    /** Default `orrery-link-test`. */
-    clientId?: string;
   };
   /** Receives the module's logs instead of the harness's capturing logger (`HttpTestServer.logs` then stays empty). */
   logger?: OrreryLogger;
@@ -268,7 +266,6 @@ export async function createHttpTestServer<B>(
             store: linkStore,
             verifier,
             asterism: opts.link.asterism,
-            clientId: opts.link.clientId ?? 'orrery-link-test',
             flowTtlMs: 600_000,
           },
         }

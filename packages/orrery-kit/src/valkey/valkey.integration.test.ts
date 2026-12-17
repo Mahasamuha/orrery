@@ -476,7 +476,6 @@ describe.skipIf(!process.env['ORRERY_IT_VALKEY_URL'])('Valkey integration', () =
         env: {
           ORRERY_MODULES: 'tasks',
           ORRERY_ASTERISM_ISSUER: 'https://asterism.example.test',
-          ORRERY_LINK_CLIENT_ID: 'orrery-link',
           ORRERY_ADVERTISE_HOST: '127.0.0.1',
           ORRERY_WORKER_ID: workerId,
           ORRERY_VALKEY_URL: URL_ENV,
