@@ -1,4 +1,12 @@
-/** Plain HTML pages for /link. Every interpolated value is escaped. No scripts. */
+/**
+ * Plain HTML pages for /link. Every interpolated value is escaped. No scripts.
+ *
+ * Styled with the Mahasamuha design system (@mahasamuha/theme): its tokens and component CSS
+ * are inlined, because the CSP allows inline styles and nothing else (no fonts, no images).
+ * Fonts fall back to system-ui. `data-color-scheme="auto"` makes the components follow the
+ * OS dark mode; PAGE_STYLE covers the page itself.
+ */
+import { componentsCss, tokensCss } from '@mahasamuha/theme';
 
 export function escapeHtml(value: string): string {
   return value
@@ -9,16 +17,31 @@ export function escapeHtml(value: string): string {
     .replaceAll("'", '&#39;');
 }
 
-const STYLE =
-  'body{font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;line-height:1.5}' +
-  'button{font:inherit;padding:.5rem 1.25rem}';
+// Page-level layout and colours; the package styles components only.
+const PAGE_STYLE =
+  'body{margin:0;font-family:var(--maha-font);font-size:15px;line-height:1.5;' +
+  'background:light-dark(var(--maha-paper),var(--maha-ink));' +
+  'color:light-dark(var(--maha-text-body),rgba(255,255,255,0.7))}' +
+  '.page-header{padding:20px 24px;border-bottom:1px solid light-dark(var(--maha-divider),var(--maha-divider-dark))}' +
+  '.page-header .maha-lockup{--maha-lockup-gap:12px}' +
+  '.page-header .maha-mono-label{--maha-mono-color:light-dark(var(--maha-text-muted),var(--maha-text-muted-on-dark))}' +
+  'main{max-width:30rem;margin:0 auto;padding:64px 24px 96px}' +
+  'h1{margin:0 0 16px;font-size:24px;line-height:1.25;font-weight:500;overflow-wrap:anywhere;' +
+  'color:light-dark(var(--maha-ink),var(--maha-paper))}' +
+  'p{margin:0 0 12px}form{margin-top:24px}';
+
+const STYLE = tokensCss + componentsCss + PAGE_STYLE;
 
 function document(title: string, bodyHtml: string): string {
   const t = escapeHtml(title);
   return (
-    `<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n` +
+    `<!doctype html>\n<html lang="en" data-color-scheme="auto">\n<head>\n<meta charset="utf-8">\n` +
     `<meta name="viewport" content="width=device-width, initial-scale=1">\n` +
-    `<title>${t}</title>\n<style>${STYLE}</style>\n</head>\n<body>\n<main>\n` +
+    `<meta name="color-scheme" content="light dark">\n` +
+    `<title>${t}</title>\n<style>${STYLE}</style>\n</head>\n<body>\n` +
+    `<header class="page-header"><div class="maha-lockup">` +
+    `<span class="maha-wordmark">mahasamuha</span><span class="maha-mono-label">orrery</span>` +
+    `</div></header>\n<main>\n` +
     `<h1>${t}</h1>\n${bodyHtml}\n</main>\n</body>\n</html>\n`
   );
 }
@@ -38,7 +61,7 @@ export function interstitialPage(opts: {
   const form =
     `<form method="post" action="/link/start">\n` +
     `<input type="hidden" name="s" value="${escapeHtml(opts.stateId)}">\n` +
-    `<button type="submit">Continue</button>\n</form>`;
+    `<button type="submit" class="maha-focus maha-button">Continue</button>\n</form>`;
   return document(heading, `<p>You will be asked to sign in, then to approve access.</p>\n${form}`);
 }
 

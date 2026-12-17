@@ -983,8 +983,10 @@ describe('error handling', () => {
     const ref = /\(ref ([0-9a-f]{8})\)/.exec(body)?.[1];
     expect(ref).toBeDefined();
     expect(body).toContain('Linking failed. Ask the assistant to try again.');
-    expect(body).not.toContain('secret internals');
-    expect(body).not.toContain('root');
+    // The inlined design-system CSS contains `:root`; check the page content, not the stylesheet.
+    const content = body.replace(/<style>[\s\S]*?<\/style>/, '');
+    expect(content).not.toContain('secret internals');
+    expect(content).not.toContain('root');
     expect(await c.credentials.get('user-1')).toBeUndefined();
     const entry = c.cap.entries.find((e) => e.level === 'error');
     expect(entry?.fields['ref']).toBe(ref);
