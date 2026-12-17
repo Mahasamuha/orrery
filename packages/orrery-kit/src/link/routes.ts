@@ -37,8 +37,6 @@ export interface LinkRouteDeps {
   readonly credentials: CredentialStore;
   readonly verifier: Verifier;
   readonly asterism: AsterismClient;
-  /** OAuth client id Orrery uses at Asterism (public client). */
-  readonly clientId: string;
   /** Lifetime of each flow record (one per phase), and of the flow cookie. */
   readonly flowTtlMs: number;
   readonly log: OrreryLogger;
@@ -92,9 +90,18 @@ function html(
   });
 }
 
-/** The URL Asterism redirects back to after sign-in; operators register it for the link client. */
+/** The URL Asterism redirects back to after sign-in; the link client's metadata lists it. */
 export function identityCallbackUrl(publicUrl: string): string {
   return `${new URL(publicUrl).origin}/link/callback/identity`;
+}
+
+/**
+ * The link client's OAuth client id at Asterism: the URL of the client metadata document the
+ * module serves (CIMD), `<public origin>/link/client.json`. It must equal the URL the document
+ * is fetched from, so both the route and the authorize request derive it here.
+ */
+export function linkClientId(publicUrl: string): string {
+  return `${new URL(publicUrl).origin}/link/client.json`;
 }
 
 /** The URL the backend redirects back to; passed to startLink as `callbackUrl`. */
@@ -134,7 +141,7 @@ function methodNotAllowed(allow: string): Response {
 }
 
 export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
-  const { module, config, store, credentials, verifier, asterism, clientId, log } = deps;
+  const { module, config, store, credentials, verifier, asterism, log } = deps;
   const moduleName = module.name;
   const publicUrl = new URL(config.publicUrl);
   const publicOrigin = publicUrl.origin;
@@ -143,6 +150,7 @@ export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
   const flowTtlSeconds = Math.ceil(deps.flowTtlMs / 1000);
   const hookTimeoutMs = deps.hookTimeoutMs ?? DEFAULT_HOOK_TIMEOUT_MS;
   const identityCallback = identityCallbackUrl(config.publicUrl);
+  const clientId = linkClientId(config.publicUrl);
   const backendCallback = backendCallbackUrl(config.publicUrl);
   const routeLog = log.child({ module: module.name, component: 'link' });
 
@@ -431,5 +439,29 @@ export function createLinkRoutes(deps: LinkRouteDeps): LinkRoute[] {
     });
   });
 
-  return [interstitial, start, identity, backend];
+  const clientMetadata = route('/link/client.json', 'GET', () =>
+    Promise.resolve(
+      new Response(
+        JSON.stringify({
+          client_id: clientId,
+          client_name: `Orrery ${module.displayName} account linking`,
+          redirect_uris: [identityCallback],
+          grant_types: ['authorization_code'],
+          response_types: ['code'],
+          token_endpoint_auth_method: 'none',
+        }),
+        {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Content-Type-Options': 'nosniff',
+            // Public metadata, not a secret: Asterism may cache it.
+            'Cache-Control': 'public, max-age=300',
+          },
+        },
+      ),
+    ),
+  );
+
+  return [interstitial, start, identity, backend, clientMetadata];
 }

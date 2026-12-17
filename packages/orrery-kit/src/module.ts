@@ -26,7 +26,7 @@ export abstract class OrreryModule<
   abstract readonly displayName: string;
   /**
    * e.g. `tasks.read`. Names are published as `scopes_supported` in the worker's resource
-   * metadata; descriptions (`asterism_scopes`) are for the edge to publish.
+   * metadata; names and descriptions are also published as `asterism_scopes`.
    */
   abstract readonly scopes: readonly ScopeDefinition[];
   /** Optional server instructions for clients. */

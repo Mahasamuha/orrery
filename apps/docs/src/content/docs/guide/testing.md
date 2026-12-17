@@ -73,7 +73,7 @@ The default public URL is `https://orrery.test`; override it with `config.public
 
 ### Linking in HTTP tests
 
-With `link: { asterism, store?, clientId? }` the server also serves the `/link` routes against a [`FakeLinkStore`](/orrery/api/mahasamuha/orrery-kit/testing/classes/fakelinkstore/) (exposed as `server.linkStore`) and your fake `AsterismClient`. Without `link`, `GET /link` answers `501`. The identity token is checked by the harness's fake verifier, so the fake client's `exchangeCode` can return `server.issue({ sub })`:
+With `link: { asterism, store? }` the server also serves the `/link` routes against a [`FakeLinkStore`](/orrery/api/mahasamuha/orrery-kit/testing/classes/fakelinkstore/) (exposed as `server.linkStore`) and your fake `AsterismClient`. Without `link`, `GET /link` answers `501`. The identity token is checked by the harness's fake verifier, so the fake client's `exchangeCode` can return `server.issue({ sub })`:
 
 ```ts
 import type { AsterismClient } from '@mahasamuha/orrery-kit';

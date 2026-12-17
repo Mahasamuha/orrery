@@ -5,8 +5,10 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
 
 import {
+  asterismScopesMember,
   createAsterismAuth,
   createAsterismTokenVerifier,
+  protectedResourceMetadataPath,
   toAccessToken,
   userFromAccessToken,
 } from './asterism.js';
@@ -106,7 +108,10 @@ describe('createAsterismAuth', () => {
     issuer: 'https://auth.example.com',
     audience: 'https://tasks.example.com/mcp',
     publicUrl: 'https://tasks.example.com',
-    scopesSupported: ['tasks.read', 'tasks.write'],
+    scopes: [
+      { name: 'tasks.read', description: 'Read tasks' },
+      { name: 'tasks.write', description: 'Create and edit tasks' },
+    ],
   };
 
   it('advertises protected resource metadata', () => {
@@ -128,7 +133,10 @@ describe('createAsterismAuth', () => {
   it('lists offline_access once, last, even if the caller supplies it', () => {
     const auth = createAsterismAuth({
       ...base,
-      scopesSupported: ['offline_access', 'tasks.read'],
+      scopes: [
+        { name: 'offline_access', description: 'Refresh' },
+        { name: 'tasks.read', description: 'Read tasks' },
+      ],
       verifier: fakeVerifier(() => Promise.resolve(makePrincipal())),
     });
     expect(auth.protectedResource.scopesSupported).toEqual(['tasks.read', 'offline_access']);
@@ -171,6 +179,40 @@ describe('userFromAccessToken', () => {
   it('throws when sub is absent', () => {
     expect(() => userFromAccessToken({ token: 't', scopes: [], claims: {} })).toThrow(
       'access token has no subject claim',
+    );
+  });
+});
+
+describe('asterismScopesMember', () => {
+  it('lists names and descriptions, leaving out offline_access', () => {
+    expect(
+      asterismScopesMember([
+        { name: 'tasks.read', description: 'Read tasks' },
+        { name: 'offline_access', description: 'Refresh' },
+        { name: 'tasks.write', description: 'Create and edit tasks' },
+      ]),
+    ).toEqual({
+      asterism_scopes: [
+        { name: 'tasks.read', description: 'Read tasks' },
+        { name: 'tasks.write', description: 'Create and edit tasks' },
+      ],
+    });
+  });
+});
+
+describe('protectedResourceMetadataPath', () => {
+  it('puts the MCP path after the well-known prefix', () => {
+    expect(protectedResourceMetadataPath('https://orrery.test', '/mcp')).toBe(
+      '/.well-known/oauth-protected-resource/mcp',
+    );
+    expect(protectedResourceMetadataPath('https://orrery.test', '/a/b')).toBe(
+      '/.well-known/oauth-protected-resource/a/b',
+    );
+  });
+
+  it('ignores a trailing slash on the public URL', () => {
+    expect(protectedResourceMetadataPath('https://orrery.test/', '/mcp')).toBe(
+      '/.well-known/oauth-protected-resource/mcp',
     );
   });
 });

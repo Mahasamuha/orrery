@@ -125,7 +125,7 @@ function options(manifest: ModuleManifest, env: Record<string, string>): StartOp
         issuer: ISSUER,
         audience: config.audience,
         publicUrl: config.publicUrl,
-        scopesSupported: ['alpha.read'],
+        scopes: [{ name: 'alpha.read', description: 'Read' }],
         verifier: goodVerifier(),
       }),
   };
@@ -150,7 +150,7 @@ describe('startOrrery link defaults', () => {
     vi.mocked(createVerifier).mockReturnValue(goodVerifier());
     const { env, port } = await baseEnv();
     await start({
-      ...options(manifestFor('alpha', true), { ...env, ORRERY_LINK_CLIENT_ID: 'orrery-link' }),
+      ...options(manifestFor('alpha', true), env),
       linkStoreFor: () => new FakeLinkStore(),
     });
     expect(createVerifier).toHaveBeenCalledTimes(1);
@@ -174,7 +174,7 @@ describe('startOrrery link issuer wiring', () => {
     });
     vi.mocked(createVerifier).mockReturnValue(goodVerifier());
     await start({
-      ...options(manifestFor('alpha', true), { ...env, ORRERY_LINK_CLIENT_ID: 'orrery-link' }),
+      ...options(manifestFor('alpha', true), env),
       linkStoreFor: () => store,
       credentialStoreFor: () => ({
         get: () => Promise.resolve(undefined),
@@ -197,28 +197,6 @@ describe('startOrrery link issuer wiring', () => {
   });
 });
 
-describe('startOrrery without link routes', () => {
-  it('renders no /link URL when a store exists but ORRERY_LINK_CLIENT_ID is unset', async () => {
-    const { env, port } = await baseEnv();
-    const store = new FakeLinkStore();
-    const createLinkState = vi.spyOn(store, 'createLinkState');
-    await start({
-      ...options(manifestFor('alpha', false, true), env),
-      linkStoreFor: () => store,
-    });
-    const params = { name: 'alpha_ping', arguments: {} };
-    const res = await fetch(`http://localhost:${String(port)}/mcp`, {
-      method: 'POST',
-      headers: { ...mcpHeaders('tools/call', params), authorization: 'Bearer good' },
-      body: rpcBody(1, 'tools/call', params),
-    });
-    const text = JSON.stringify(await res.json());
-    expect(text).toContain("isn't linked");
-    expect(text).not.toContain('/link');
-    expect(createLinkState).not.toHaveBeenCalled();
-  });
-});
-
 describe('startOrrery flow cookie lifetime', () => {
   it('sets the flow cookie Max-Age from ORRERY_LINK_FLOW_TTL_MS (2222 ms rounds up to 3 s)', async () => {
     const { env, port } = await baseEnv();
@@ -227,7 +205,6 @@ describe('startOrrery flow cookie lifetime', () => {
     await start({
       ...options(manifestFor('alpha', true), {
         ...env,
-        ORRERY_LINK_CLIENT_ID: 'orrery-link',
         ORRERY_LINK_FLOW_TTL_MS: '2222',
       }),
       linkStoreFor: () => store,
@@ -249,19 +226,50 @@ describe('startOrrery flow cookie lifetime', () => {
   });
 });
 
-describe('startOrrery ORRERY_LINK_CLIENT_ID rule (converse)', () => {
-  it('does not require a client id when no selected module has credential tools', async () => {
+describe('startOrrery link client id', () => {
+  it('rejects a leftover ORRERY_LINK_CLIENT_ID before opening ports', async () => {
     const { env } = await baseEnv();
     await expect(
       start({
-        ...options(manifestFor('alpha', false), env),
+        ...options(manifestFor('alpha', true), { ...env, ORRERY_LINK_CLIENT_ID: 'orrery-link' }),
         linkStoreFor: () => new FakeLinkStore(),
       }),
-    ).resolves.toBeDefined();
+    ).rejects.toThrow(/ORRERY_LINK_CLIENT_ID is no longer used/);
   });
 
-  it('does not require a client id when there is neither Valkey nor linkStoreFor', async () => {
-    const { env } = await baseEnv();
-    await expect(start(options(manifestFor('alpha', true), env))).resolves.toBeDefined();
+  it('serves the CIMD document and authorizes with the derived client id', async () => {
+    const { env, port } = await baseEnv();
+    const store = new FakeLinkStore();
+    const id = await store.createLinkState('user-1');
+    const authorizeUrl = vi.fn(() => Promise.resolve('https://asterism.example.test/authorize'));
+    await start({
+      ...options(manifestFor('alpha', true), env),
+      linkStoreFor: () => store,
+      linkVerifierFor: () => goodVerifier(),
+      asterismClientFor: () => ({
+        authorizeUrl,
+        exchangeCode: () => Promise.reject(new Error('not used')),
+      }),
+    });
+    const origin = `http://localhost:${String(port)}`;
+    const meta = await fetch(`${origin}/link/client.json`);
+    expect(meta.status).toBe(200);
+    expect(await meta.json()).toMatchObject({ client_id: `${origin}/link/client.json` });
+    await fetch(`${origin}/link/start`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', origin },
+      body: new URLSearchParams({ s: id }).toString(),
+    });
+    expect(authorizeUrl).toHaveBeenCalledWith(
+      expect.objectContaining({ clientId: `${origin}/link/client.json` }),
+    );
+  });
+
+  it('serves no /link/client.json when linking is not configured', async () => {
+    const { env, port } = await baseEnv();
+    await start(options(manifestFor('alpha', true), env));
+    const res = await fetch(`http://localhost:${String(port)}/link/client.json`);
+    expect(res.status).toBe(404);
   });
 });

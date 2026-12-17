@@ -63,6 +63,9 @@ export class ManifestError extends Error {
   }
 }
 
+/** Asterism's limits on `asterism_scopes`; enforced here so a worker fails at startup. */
+const MAX_SCOPES = 50;
+const MAX_SCOPE_DESCRIPTION = 300;
 const SCOPE_NAME = /^[a-z][a-z0-9_.:-]*$/;
 /** MCP tool name: 1-128 of letters, digits, `_`, `.` and `-`. */
 const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
@@ -181,6 +184,9 @@ function validateModule(mod: OrreryModule, label: string, problems: string[]): S
     problems.push(`${label}: scopes must be an array`);
     return declared;
   }
+  if (mod.scopes.length > MAX_SCOPES) {
+    problems.push(`${label}: at most ${String(MAX_SCOPES)} scopes are allowed`);
+  }
   for (const [i, scope] of (mod.scopes as readonly unknown[]).entries()) {
     const s = scope as { name?: unknown; description?: unknown } | null | undefined;
     const name = s?.name;
@@ -201,6 +207,10 @@ function validateModule(mod: OrreryModule, label: string, problems: string[]): S
     declared.add(name);
     if (!isNonEmptyString(s?.description)) {
       problems.push(`${label}: scope "${name}" needs a non-empty description`);
+    } else if (s.description.length > MAX_SCOPE_DESCRIPTION) {
+      problems.push(
+        `${label}: scope "${name}" description must be at most ${String(MAX_SCOPE_DESCRIPTION)} characters`,
+      );
     }
   }
   return declared;

@@ -303,6 +303,10 @@ describe('routes', () => {
     expect(meta['resource']).toBe(`${PUBLIC_ORIGIN}/mcp`);
     expect(meta['authorization_servers']).toEqual(['https://asterism.test']);
     expect(meta['scopes_supported']).toEqual(['fake.read', 'fake.write', 'offline_access']);
+    expect(meta['asterism_scopes']).toEqual([
+      { name: 'fake.read', description: expect.any(String) as unknown },
+      { name: 'fake.write', description: expect.any(String) as unknown },
+    ]);
   });
 
   it('GET /health answers 200 for the public Host', async () => {

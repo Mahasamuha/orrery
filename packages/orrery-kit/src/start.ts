@@ -15,6 +15,8 @@ import {
   validateShutdownTimings,
 } from './config.js';
 import { logErrorChain } from './errors/index.js';
+import { listenModule } from './http/listen.js';
+import type { ListeningModule } from './http/listen.js';
 import { createLogger } from './logging.js';
 import { createAsterismClient } from './link/asterism-client.js';
 import type { AsterismClient } from './link/asterism-client.js';
@@ -57,7 +59,7 @@ export interface StartOptions {
   readonly linkIssuerFor?: (moduleName: string) => LinkIssuer;
   /**
    * Link state/flow store (tests). Default: the module's Valkey store. Setting it turns linking
-   * on even without Valkey, provided ORRERY_LINK_CLIENT_ID is set.
+   * on even without Valkey.
    */
   readonly linkStoreFor?: (moduleName: string) => LinkStore;
   /** Verifier for the /link identity token (tests). Default: asterism-verify for the module's audience. */
@@ -152,6 +154,8 @@ function readModuleNames(available: readonly ModuleManifest[]): string[] {
 /** What startOrrery tracks per started module so it can be torn down in order. */
 interface ActiveModule {
   readonly running: RunningModule;
+  /** The front listener plus FastMCP; closing it closes both. */
+  readonly listening: ListeningModule;
   readonly state: ModuleState;
 }
 
@@ -205,9 +209,9 @@ async function stopModules(
   if (active.length > 0 && drainMs > 0) await sleep(drainMs);
   beforeServerClose();
   await Promise.all(
-    active.map(async ({ running }) => {
+    active.map(async ({ running, listening }) => {
       try {
-        await running.server.close();
+        await listening.close();
       } catch (err) {
         logErrorChain(log, err, { module: running.name }, 'server close failed');
       }
@@ -297,16 +301,6 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
       settingsProblems,
       settingsCauses.length > 0 ? { cause: settingsCauses[0] } : undefined,
     );
-  }
-
-  const needsLinking = loadedModules.some(({ loaded }) =>
-    loaded.tools.some((t) => t.needsCredential),
-  );
-  const linkingPossible = config.valkeyUrl !== undefined || opts.linkStoreFor !== undefined;
-  if (needsLinking && linkingPossible && config.linkClientId === undefined) {
-    throw new ConfigError([
-      'ORRERY_LINK_CLIENT_ID is required: a selected module has tools that need a linked account',
-    ]);
   }
 
   const openPorts = opts.openPorts ?? openModulePorts;
@@ -426,7 +420,7 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
       const authOverride = opts.authFor?.(moduleConfig);
       const linkStore = opts.linkStoreFor?.(moduleName) ?? state.ports?.linkStore;
       const link: LinkDeps | undefined =
-        linkStore !== undefined && config.linkClientId !== undefined
+        linkStore !== undefined
           ? {
               store: linkStore,
               verifier:
@@ -438,7 +432,6 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
               asterism:
                 opts.asterismClientFor?.(moduleConfig) ??
                 createAsterismClient({ issuer: config.asterismIssuer }),
-              clientId: config.linkClientId,
               flowTtlMs: config.linkFlowTtlMs,
             }
           : undefined;
@@ -470,20 +463,19 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
   const advertiseHost = env['ORRERY_ADVERTISE_HOST']?.trim() || hostname();
 
   const active: ActiveModule[] = [];
-  let failing: ModuleServer | undefined;
   let registeredCount = 0;
   try {
     for (const ms of built) {
       throwIfStartupAborted();
-      failing = ms;
-      const { port, host, mcpPath, audience } = ms.config;
-      await ms.server.run({
-        transport: 'http',
+      const { port, host, mcpPath, audience, publicUrl } = ms.config;
+      // On failure listenModule has already released what it opened.
+      const listening = await listenModule(ms.server, {
         host,
         port,
-        path: mcpPath,
-        stateless: true,
-        health: { path: '/health' },
+        mcpPath,
+        publicUrl,
+        scopes: ms.loaded.module.scopes,
+        log: log.child({ module: ms.name }),
       });
       const registration: WorkerRegistration = {
         module: ms.name,
@@ -494,25 +486,17 @@ export async function startOrrery(opts: StartOptions): Promise<RunningOrrery> {
       const state = states.get(ms.name) as ModuleState;
       active.push({
         running: { name: ms.name, url: registration.url, registration, server: ms.server },
+        listening,
         state,
       });
       await state.registry.register(registration);
       registeredCount += 1;
-      failing = undefined;
       log.info({ module: ms.name, url: registration.url, port, audience }, 'module started');
     }
     throwIfStartupAborted();
   } catch (err) {
     removeSignalHandlers();
     shutdownController.abort();
-    if (failing !== undefined && !active.some((a) => a.running.server === failing?.server)) {
-      // Listening may have half-succeeded; best-effort release.
-      try {
-        await failing.server.close();
-      } catch (closeErr) {
-        logErrorChain(log, closeErr, { module: failing.name }, 'server close failed');
-      }
-    }
     // The drain only matters if the router could have learned about us.
     await stopModules(active, log, registeredCount > 0 ? drainMs : 0, () => undefined);
     // Modules whose server never started (or failed) still hold open ports.

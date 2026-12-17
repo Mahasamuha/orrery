@@ -10,7 +10,7 @@ import { createAsterismAuth } from './auth/asterism.js';
 import { createToolHandler } from './boundary.js';
 import type { BoundaryDeps, BoundaryTool } from './boundary.js';
 import type { AsterismClient } from './link/asterism-client.js';
-import { createLinkRoutes, identityCallbackUrl } from './link/routes.js';
+import { createLinkRoutes, linkClientId } from './link/routes.js';
 import type { LoadedModule } from './manifest.js';
 import { createInvalidParamsMiddleware } from './middleware/invalid-params.js';
 import { createSafetyNetMiddleware } from './middleware/safety-net.js';
@@ -30,8 +30,6 @@ export interface LinkDeps {
   readonly verifier: Verifier;
   /** Client for Asterism's OAuth endpoints (the identity step of the flow). */
   readonly asterism: AsterismClient;
-  /** OAuth client id Orrery uses at Asterism. */
-  readonly clientId: string;
   /** Milliseconds each flow record and its cookie stay valid. */
   readonly flowTtlMs: number;
 }
@@ -92,7 +90,7 @@ export function buildModuleServer<B>(
       issuer: deps.asterismIssuer,
       audience: config.audience,
       publicUrl: config.publicUrl,
-      scopesSupported: module.scopes.map((s) => s.name),
+      scopes: module.scopes,
       resourceName: module.displayName,
     });
 
@@ -152,7 +150,7 @@ export function buildModuleServer<B>(
   }
 
   if (deps.link !== undefined) {
-    const { store, verifier, asterism, clientId, flowTtlMs } = deps.link;
+    const { store, verifier, asterism, flowTtlMs } = deps.link;
     const routes = createLinkRoutes({
       module,
       config,
@@ -160,20 +158,18 @@ export function buildModuleServer<B>(
       credentials: deps.credentials,
       verifier,
       asterism,
-      clientId,
       flowTtlMs,
       log,
     });
     for (const route of routes) {
       server.customRoute({ path: route.path, methods: [...route.methods] }, route.handler);
     }
-    // Operators register this redirect URI with Asterism for the link client.
     log.info(
-      { redirectUri: identityCallbackUrl(config.publicUrl) },
-      'linking enabled: register this identity redirect URI in Asterism',
+      { clientId: linkClientId(config.publicUrl) },
+      'linking enabled: link client metadata served at this client id',
     );
   } else {
-    // Linking is not configured (no Valkey / client id): the path is reserved and fails clearly.
+    // Linking is not configured (no Valkey): the path is reserved and fails clearly.
     server.customRoute({ path: LINK_PATH, methods: ['GET'] }, () =>
       Response.json({ error: 'linking is not configured' }, { status: 501 }),
     );

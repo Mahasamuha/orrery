@@ -37,6 +37,7 @@ Dockerfile          builds the worker image (`mahasamuha/orrery-worker`); .githu
 - Modules depend on `orrery-kit` only, never on each other or on `apps/*`.
 - Production code never imports `@mahasamuha/orrery-kit/testing`.
 - Modules depend on `@prefecthq/fastmcp-ts` through `orrery-kit` where practical.
+- fastmcp's metadata document can't be extended, so `listenModule` (`packages/orrery-kit/src/http/`) runs fastmcp on loopback behind a thin kit-owned front listener. The front proxies everything unchanged except the RFC 9728 metadata response, where it adds `asterism_scopes`; when it can't enrich safely it passes fastmcp's response through and warns. Keep it light-touch: no other interventions there. Don't patch fastmcp.
 
 ## Conventions
 

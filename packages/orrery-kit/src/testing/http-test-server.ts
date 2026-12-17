@@ -1,6 +1,7 @@
 import { request } from 'node:http';
 import { createServer } from 'node:net';
 import { createAsterismAuth } from '../auth/asterism.js';
+import { listenModule } from '../http/listen.js';
 import type { AsterismClient } from '../link/asterism-client.js';
 import { loadManifest } from '../manifest.js';
 import type { ModuleManifest } from '../manifest.js';
@@ -38,8 +39,6 @@ export interface HttpTestServerOptions {
     store?: LinkStore;
     /** Client for Asterism's token endpoint, typically a stub whose `exchangeCode` returns `server.issue({ sub })`. */
     asterism: AsterismClient;
-    /** Default `orrery-link-test`. */
-    clientId?: string;
   };
   /** Receives the module's logs instead of the harness's capturing logger (`HttpTestServer.logs` then stays empty). */
   logger?: OrreryLogger;
@@ -268,7 +267,6 @@ export async function createHttpTestServer<B>(
             store: linkStore,
             verifier,
             asterism: opts.link.asterism,
-            clientId: opts.link.clientId ?? 'orrery-link-test',
             flowTtlMs: 600_000,
           },
         }
@@ -277,18 +275,18 @@ export async function createHttpTestServer<B>(
       issuer,
       audience: config.audience,
       publicUrl,
-      scopesSupported: loaded.module.scopes.map((s) => s.name),
+      scopes: loaded.module.scopes,
       resourceName: loaded.module.displayName,
       verifier,
     }),
   });
-  await moduleServer.server.run({
-    transport: 'http',
+  const listening = await listenModule(moduleServer.server, {
     host: '127.0.0.1',
     port,
-    path: mcpPath,
-    stateless: true,
-    health: { path: '/health' },
+    mcpPath,
+    publicUrl,
+    scopes: loaded.module.scopes,
+    log: opts.logger ?? logs.logger,
   });
 
   const publicHost = new URL(publicUrl).host;
@@ -321,6 +319,6 @@ export async function createHttpTestServer<B>(
       const rpc = parseRpc(res.body);
       return { ...res, outcome: rpc === undefined ? undefined : toOutcome(rpc) };
     },
-    close: () => moduleServer.server.close(),
+    close: () => listening.close(),
   };
 }

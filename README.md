@@ -73,8 +73,7 @@ docker compose up -d
 After that:
 
 1. Point a wildcard host for `*.mcp.<domain>` on your reverse proxy at `orrery-traefik:80`.
-2. Register the module with Asterism.
-3. Create the "Orrery link" client in Asterism.
+2. Register the module with Asterism. The link client needs no setup: each module serves its own.
 
 **Back up `secrets/tasks.seal.key`, and store it apart from the Valkey volume.** Every stored credential is sealed to it. If it is lost, every user has to link again.
 

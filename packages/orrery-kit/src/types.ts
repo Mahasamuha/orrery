@@ -182,7 +182,7 @@ export interface ToolContext<B> {
 export interface ScopeDefinition {
   /** e.g. `tasks.read` */
   readonly name: string;
-  /** What the scope grants, in plain words; the edge publishes it as `asterism_scopes`. */
+  /** What the scope grants, in plain words; the worker publishes it as `asterism_scopes` in its resource metadata. */
   readonly description: string;
 }
 
@@ -360,8 +360,6 @@ export interface OrreryRuntimeConfig {
   readonly valkeyUrl?: string;
   /** Modules selected by ORRERY_MODULES, in order given. */
   readonly modules: readonly ModuleRuntimeConfig[];
-  /** ORRERY_LINK_CLIENT_ID: OAuth client id Orrery uses at Asterism for the /link identity step. */
-  readonly linkClientId?: string;
   /** ORRERY_LINK_TTL_MS: how long a link URL stays valid. Default 900000. */
   readonly linkTtlMs: number;
   /** ORRERY_LINK_FLOW_TTL_MS: lifetime of each flow record (one per phase) and its cookie. Default 600000. */

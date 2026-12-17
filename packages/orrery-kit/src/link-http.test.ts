@@ -161,8 +161,8 @@ describe('/link over HTTP', () => {
     const h = await setup();
 
     expect(
-      h.server.logs.entries.find((e) => e.msg.includes('identity redirect URI'))?.fields,
-    ).toMatchObject({ redirectUri: `${ORIGIN}/link/callback/identity` });
+      h.server.logs.entries.find((e) => e.msg.includes('link client metadata'))?.fields,
+    ).toMatchObject({ clientId: `${ORIGIN}/link/client.json` });
 
     const first = await callWho(h);
     expect(first.isError).toBe(true);

@@ -24,7 +24,7 @@ A module is one backend integration. It consists of a class extending [`OrreryMo
 
 - `name` must match `/^(?=.{1,63}$)[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/`: lowercase letters and digits, starting with a letter, words joined by single `-` (no `--`, no trailing `-`), at most 63 characters. It becomes a Valkey key segment and a routing service name, which is why the rule is strict.
 - Environment variables derive from it: `ORRERY_`, the name uppercased with `-` replaced by `_`, then `__`. Module `my-mod` reads `ORRERY_MY_MOD__PORT`. See [Running a worker](/orrery/guide/running/#environment).
-- Scope names must match `/^[a-z][a-z0-9_.:-]*$/`, be unique within the module, and carry a non-empty `description`. The convention is `<module>.<verb>`, such as `tasks.read`. Names are published as `scopes_supported` in the module's resource metadata, followed by `offline_access`, which the kit adds itself.
+- Scope names must match `/^[a-z][a-z0-9_.:-]*$/`, be unique within the module, and carry a non-empty `description`. The convention is `<module>.<verb>`, such as `tasks.read`. Names are published as `scopes_supported` in the module's resource metadata, followed by `offline_access`, which the kit adds itself. Names and descriptions are also published as `asterism_scopes`, and Asterism shows the descriptions on its consent screen, so write them for the user. A module may declare at most 50 scopes, and a description is at most 300 characters.
 
 ### The backend client
 
@@ -137,7 +137,7 @@ defineModule({ module: MyModule, tools: [GetTool, ...] })
 
 `startOrrery` calls [`loadManifest`](/orrery/api/mahasamuha/orrery-kit/functions/loadmanifest/) on each selected manifest. It instantiates every class, validates them, and throws one [`ManifestError`](/orrery/api/mahasamuha/orrery-kit/classes/manifesterror/) listing every problem (`problems` holds them individually). You can call `loadManifest` yourself in a unit test; the worker app's tests do. It checks:
 
-- Module: `name` matches the name rule; `displayName` is non-blank; `createBackendClient` is a function; `scopes` is an array of valid, unique, described scopes; `startLink` and `completeLink`, when set, are functions.
+- Module: `name` matches the name rule; `displayName` is non-blank; `createBackendClient` is a function; `scopes` is an array of at most 50 valid, unique, described scopes (descriptions up to 300 characters); `startLink` and `completeLink`, when set, are functions.
 - The module declares at least one tool.
 - Each tool: `name` matches `/^[A-Za-z0-9_.-]{1,128}$/` and is unique within the module; `description` is non-blank; `input` (and `output`, if set) is a Standard Schema; `requiredScopes` is non-empty and names only scopes the module declares; `timeout` is a positive integer of at most 2147483647 ms; `needsCredential` is a boolean; `execute` is a function.
 - If any tool has `needsCredential` (the default), the module must implement both `startLink` and `completeLink`.

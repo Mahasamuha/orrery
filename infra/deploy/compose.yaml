@@ -94,7 +94,6 @@ services:
     environment:
       ORRERY_MODULES: tasks
       ORRERY_ASTERISM_ISSUER: ${ORRERY_ASTERISM_ISSUER:?set ORRERY_ASTERISM_ISSUER in .env}
-      ORRERY_LINK_CLIENT_ID: ${ORRERY_LINK_CLIENT_ID:?set ORRERY_LINK_CLIENT_ID in .env}
       ORRERY_VALKEY_URL: redis://valkey:6379
       # Workers register http://<advertise host>:<port>; the service name resolves on the orrery network.
       ORRERY_ADVERTISE_HOST: tasks

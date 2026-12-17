@@ -189,7 +189,7 @@ function baseOptions(
         issuer: 'https://asterism.example.test',
         audience: config.audience,
         publicUrl: config.publicUrl,
-        scopesSupported: [`${config.name}.read`],
+        scopes: [{ name: `${config.name}.read`, description: 'Read' }],
         verifier: fakeVerifier(),
       }),
     registry,
@@ -439,10 +439,13 @@ describe('startOrrery over HTTP', () => {
 
       const meta = await fetch(`${baseUrl(port)}/.well-known/oauth-protected-resource/mcp`);
       expect(meta.status).toBe(200);
-      expect(await meta.json()).toMatchObject({
+      const metaBody = (await meta.json()) as Record<string, unknown>;
+      expect(metaBody).toMatchObject({
         resource: `${baseUrl(port)}/mcp`,
         authorization_servers: ['https://asterism.example.test'],
       });
+      expect(metaBody['asterism_scopes']).toEqual([{ name: `${name}.read`, description: 'read' }]);
+      expect(JSON.stringify(metaBody['asterism_scopes'])).not.toContain('offline_access');
     }
   });
 });
@@ -522,7 +525,6 @@ describe('startOrrery Valkey ports', () => {
     const out: Record<string, string> = {
       ...env,
       ORRERY_VALKEY_URL: 'redis://valkey:6379',
-      ORRERY_LINK_CLIENT_ID: 'orrery-link',
     };
     for (const name of modules) {
       const prefix = `ORRERY_${name.toUpperCase()}__`;
@@ -677,18 +679,6 @@ describe('startOrrery Valkey ports', () => {
     expect(JSON.stringify(await beta.json())).toContain('secret length 7 from beta');
   });
 
-  it('requires ORRERY_LINK_CLIENT_ID before opening ports when a tool needs a credential', async () => {
-    const { env } = await setup(['alpha']);
-    const made = new Map([['alpha', fakePorts([], 'alpha')]]);
-    const open = fakeOpen(made);
-    const { ORRERY_LINK_CLIENT_ID: _drop, ...noClient } = valkeyEnv(env, ['alpha']);
-    const opts = baseOptions([makeManifest('alpha', { echoCredential: true })], noClient);
-    await expect(start({ ...withoutRegistry(opts), openPorts: open })).rejects.toThrow(
-      /ORRERY_LINK_CLIENT_ID is required/,
-    );
-    expect(open).not.toHaveBeenCalled();
-  });
-
   it('passes the link TTLs to openPorts and serves /link from the module link store', async () => {
     const { env, ports } = await setup(['alpha']);
     const made = new Map([['alpha', fakePorts([], 'alpha')]]);
@@ -720,12 +710,9 @@ describe('startOrrery Valkey ports', () => {
     expect(res.status).toBe(501);
   });
 
-  it('turns linking on without Valkey when linkStoreFor and a client id are given', async () => {
+  it('turns linking on without Valkey when linkStoreFor is given', async () => {
     const { env, ports } = await setup(['alpha']);
-    const opts = baseOptions([makeManifest('alpha', { echoCredential: true })], {
-      ...env,
-      ORRERY_LINK_CLIENT_ID: 'orrery-link',
-    });
+    const opts = baseOptions([makeManifest('alpha', { echoCredential: true })], env);
     await start({
       ...opts,
       linkStoreFor: () => new FakeLinkStore(),
