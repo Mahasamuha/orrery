@@ -41,7 +41,7 @@ Dockerfile          builds the worker image (`mahasamuha/orrery-worker`); .githu
 ## Conventions
 
 - TypeScript strict (see `tsconfig.base.json`), ESM, `NodeNext`. async/await, no callbacks. pnpm. Node LTS (`.nvmrc`). No Next.js.
-- TypeScript stays on 6.x (`^6.0.0`, same as asterism-proxy and constellation-mcp): TS 7 (native) isn't supported by typescript-eslint yet.
+- TypeScript stays on 6.x (`^6.0.0`, same as asterism and constellation-mcp): TS 7 (native) isn't supported by typescript-eslint yet.
 - Errors: throw; handle at the boundary. In `orrery-kit` follow sdk.md's error model exactly: always chain `cause`, log the full chain, never let internals reach the model.
 - Tests: vitest, unit tests with mocks. Tests live next to source as `*.test.ts`.
 - Docs: usage docs live in `apps/docs` (how to use what's built); design rationale stays in the notes share. The API reference is generated from JSDoc, so document public API in the code.

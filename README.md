@@ -1,6 +1,6 @@
 # Orrery
 
-An MCP (Model Context Protocol) coordinator. Orrery serves backends such as Vikunja over MCP as **modules**. Each module is its own MCP server on its own hostname. [Asterism](https://github.com/Mahasamuha/asterism-proxy), the OAuth 2.1 authorization server, issues the access tokens. Users link their own backend account once, through a short browser flow. After that, tools act on the backend as that user, and the user's credential is stored sealed.
+An MCP (Model Context Protocol) coordinator. Orrery serves backends such as Vikunja over MCP as **modules**. Each module is its own MCP server on its own hostname. [Asterism](https://github.com/Mahasamuha/asterism), the OAuth 2.1 authorization server, issues the access tokens. Users link their own backend account once, through a short browser flow. After that, tools act on the backend as that user, and the user's credential is stored sealed.
 
 Modules are written against an SDK, [`@mahasamuha/orrery-kit`](packages/orrery-kit). The kit handles token verification, scope filtering, credential storage, account linking, error handling and the server lifecycle. A module only describes its tools and how to talk to its backend.
 
