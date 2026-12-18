@@ -319,6 +319,10 @@ After that, tool calls work until the minted token expires (`ORRERY_TASKS__TOKEN
 - A retried tool call returns your Vikunja data.
 - With identity binding on, the "Orrery" link appears in Vikunja's settings.
 
+## Optional: the console
+
+The stack can also run the Orrery console, where users sign in and unlink their module accounts. It is off by default and enabled with `COMPOSE_PROFILES=console` plus `ORRERY_CONSOLE_URL` in `.env`. See [The console](/orrery/guide/console/) for the steps in Asterism and NPM.
+
 ## Troubleshooting
 
 | Symptom                                                                                     | Cause                                                                                                                      | Fix                                                                                                                                                |

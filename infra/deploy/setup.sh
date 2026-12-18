@@ -8,7 +8,7 @@ if [[ -f .env ]]; then
   set -a; . ./.env; set +a
 fi
 IMAGE="${ORRERY_IMAGE:-mahasamuha/orrery-worker:main}"
-WORKER_UID=1000 # the worker image runs as uid 1000
+WORKER_UID=1000 # the worker and console images run as uid 1000
 
 umask 077
 mkdir -p secrets
@@ -66,18 +66,18 @@ echo "rendered secrets/users.acl"
 #    0700 directory keeps other host users out.
 #  - traefik and routing passwords: 0600. Traefik runs as root and the healthcheck and routes.sh exec
 #    as root in the Valkey container; root reads them regardless of owner.
-#  - console password and signing key: 0600; only the optional console reads them (not in this compose file).
-#  - mod-tasks password and seal key: 0600 and must be owned by uid ${WORKER_UID} (the worker's uid).
+#  - mod-tasks password and seal key, console password and signing key: 0600 and must be owned by
+#    uid ${WORKER_UID}, which both images run as (the console's only matter with the console profile).
 chmod 644 secrets/users.acl
 chmod 600 secrets/valkey_traefik.password secrets/valkey_routing.password secrets/valkey_tasks.password secrets/valkey_console.password secrets/tasks.seal.key secrets/console_private_key.pem
 
-worker_files=(secrets/valkey_tasks.password secrets/tasks.seal.key)
+worker_files=(secrets/valkey_tasks.password secrets/tasks.seal.key secrets/valkey_console.password secrets/console_private_key.pem)
 if [[ "$(id -u)" == "$WORKER_UID" ]]; then
-  echo "ok       you are uid $WORKER_UID, so the worker can read its secrets"
+  echo "ok       you are uid $WORKER_UID, so the worker and console can read their secrets"
 else
   cat <<MSG
 
-Your uid is $(id -u), not $WORKER_UID: the worker cannot read its secrets until you run (needs root):
+Your uid is $(id -u), not $WORKER_UID: the worker and console cannot read their secrets until you run (needs root):
   sudo chown $WORKER_UID:$WORKER_UID ${worker_files[*]}
 MSG
 fi

@@ -1,6 +1,7 @@
 name: orrery
 
-# Orrery behind an existing Nginx Proxy Manager (NPM): Valkey + Traefik + one worker (module `tasks`).
+# Orrery behind an existing Nginx Proxy Manager (NPM): Valkey + Traefik + one worker (module `tasks`),
+# plus the optional console (profile `console`).
 # NPM terminates TLS and forwards the wildcard host `*.mcp.<domain>` to Traefik over NPM's Docker network.
 # Run ./setup.sh first (creates ./secrets), then `docker compose up -d`, then ./routes.sh tasks.
 
@@ -129,6 +130,52 @@ services:
     # Needs egress to Asterism (JWKS, token), Vikunja and the OIDC provider, hence a non-internal network.
     networks: [orrery]
 
+  # Optional Orrery console (account role): users sign in through Asterism and unlink their module
+  # accounts. Off by default; enable with COMPOSE_PROFILES=console in .env (or --profile console).
+  console:
+    profiles: [console]
+    image: ${ORRERY_CONSOLE_IMAGE:-mahasamuha/orrery-console:main}
+    restart: unless-stopped
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: [/tmp]
+    stop_grace_period: 15s
+    # The image runs as uid 1000; the two secrets below must be readable by it (see setup.sh).
+    # ORRERY_CONSOLE_URL is the same variable the workers use: the console's public origin. It is
+    # not required with `:?` because compose interpolates inactive profiles too, which would break
+    # every command for a stack without the console; the console itself fails fast when it is empty.
+    environment:
+      CONSOLE_PUBLIC_URL: ${ORRERY_CONSOLE_URL:-}
+      CONSOLE_ASTERISM_ISSUER: ${ORRERY_ASTERISM_ISSUER:?set ORRERY_ASTERISM_ISSUER in .env}
+      CONSOLE_PRIVATE_KEY_FILE: /run/secrets/console_private_key
+      CONSOLE_VALKEY_URL: redis://valkey:6379
+      CONSOLE_VALKEY_USER: console
+      CONSOLE_VALKEY_PASSWORD_FILE: /run/secrets/valkey_console_password
+      CONSOLE_PORT: '8080'
+      CONSOLE_LOG_LEVEL:
+    secrets:
+      - console_private_key
+      - valkey_console_password
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8080/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 15s
+    depends_on:
+      valkey: { condition: service_healthy }
+    # Needs egress to Asterism (token endpoint, JWKS) and the module hosts. NPM proxies the console's
+    # public host to orrery-console:8080 over the npm network.
+    networks:
+      orrery:
+      npm:
+        aliases: [orrery-console]
+
 networks:
   orrery:
     driver: bridge
@@ -145,6 +192,10 @@ secrets:
     file: ./secrets/valkey_tasks.password
   tasks_seal_key:
     file: ./secrets/tasks.seal.key
+  valkey_console_password:
+    file: ./secrets/valkey_console.password
+  console_private_key:
+    file: ./secrets/console_private_key.pem
 
 volumes:
   valkey-data:

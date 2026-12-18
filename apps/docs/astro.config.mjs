@@ -76,6 +76,7 @@ export default defineConfig({
             { label: 'Module settings', slug: 'guide/settings' },
             { label: 'Linking accounts', slug: 'guide/linking' },
             { label: 'Account API', slug: 'guide/account' },
+            { label: 'The console', slug: 'guide/console' },
             { label: 'Errors', slug: 'guide/errors' },
             { label: 'Testing', slug: 'guide/testing' },
             { label: 'Running a worker', slug: 'guide/running' },

@@ -112,14 +112,15 @@ The [docs home page](https://mahasamuha.github.io/orrery/) has a complete one-to
 
 ## Repository layout
 
-| Path                  | What it is                                                                                                      |
-| --------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `apps/worker`         | The deployable worker. It lists the available modules and calls `startOrrery`; the root `Dockerfile` builds it. |
-| `apps/docs`           | The docs site: Astro Starlight, with an API reference generated from the kit's JSDoc.                           |
-| `packages/orrery-kit` | `@mahasamuha/orrery-kit`, its `/testing` harness, and the `orrery-keygen` bin. Private for now.                 |
-| `modules/tasks`       | The Vikunja module.                                                                                             |
-| `infra/deploy`        | The production compose stack, with `setup.sh` and `routes.sh`.                                                  |
-| `infra/dev`           | A dev Valkey, Traefik and Vikunja stack, used by the integration suites.                                        |
+| Path                  | What it is                                                                                                                 |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `apps/worker`         | The deployable worker. It lists the available modules and calls `startOrrery`; the root `Dockerfile` builds it.            |
+| `apps/console`        | The optional console: users sign in through Asterism and unlink their module accounts. Built by `apps/console/Dockerfile`. |
+| `apps/docs`           | The docs site: Astro Starlight, with an API reference generated from the kit's JSDoc.                                      |
+| `packages/orrery-kit` | `@mahasamuha/orrery-kit`, its `/testing` harness, and the `orrery-keygen` bin. Private for now.                            |
+| `modules/tasks`       | The Vikunja module.                                                                                                        |
+| `infra/deploy`        | The production compose stack, with `setup.sh` and `routes.sh`.                                                             |
+| `infra/dev`           | A dev Valkey, Traefik and Vikunja stack, used by the integration suites.                                                   |
 
 ## Development
 
