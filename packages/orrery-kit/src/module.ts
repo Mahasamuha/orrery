@@ -94,12 +94,28 @@ export abstract class OrreryModule<
   completeLink?(ctx: LinkCompleteContext): Promise<BackendCredential>;
 
   /**
-   * Called with the old credential after a re-link has stored the new one. Skipped when the new
-   * secret equals the old. Best effort: failures and timeouts (`signal` aborts) are logged and
-   * the link still succeeds.
+   * Revokes a credential at the backend. Called in two places:
+   * - with the old credential after a re-link has stored the new one (skipped when the new
+   *   secret equals the old); failures and timeouts (`signal` aborts) are logged and the link
+   *   still succeeds.
+   * - when the user unlinks through the account API (`POST /account/link/revoke`), before the
+   *   stored credential is deleted; failures and timeouts are logged and the local delete still
+   *   happens.
+   *
+   * Best effort in both cases.
    */
   revoke?(
     credential: BackendCredential,
     ctx: { signal: AbortSignal; log: OrreryLogger },
   ): Promise<void>;
+
+  /**
+   * Returns a short display label for the user's link, shown in the console (for example
+   * "Vikunja account jrybka"). Must never include the secret. When absent (or when it throws or
+   * times out), the label is the module's `backendName ?? displayName`.
+   */
+  describeLink?(
+    credential: BackendCredential,
+    ctx: { signal: AbortSignal; log: OrreryLogger },
+  ): Promise<string> | string;
 }

@@ -232,7 +232,7 @@ export async function mintFromSession(
     return {
       secret: created.token,
       expiresAt,
-      metadata: { tokenId: created.id, vikunjaUserId: user.id },
+      metadata: { tokenId: created.id, vikunjaUserId: user.id, vikunjaUsername: user.username },
     };
   } finally {
     try {

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { defineModule } from '../manifest.js';
 import { OrreryModule } from '../module.js';
-import { createHttpTestServer } from '../testing/index.js';
+import { FakeCredentialStore, createHttpTestServer } from '../testing/index.js';
 import type { AsterismClient } from '../link/asterism-client.js';
 import type { HttpTestServer, HttpTestServerOptions } from '../testing/index.js';
 import { mcpHeaders } from '../testing/rpc.js';
@@ -158,6 +158,104 @@ describe('listenModule through the front', () => {
 
     it('is absent when the module has no startLink', async () => {
       expect(await linkUrlOf(manifest, { link: { asterism } })).toBeUndefined();
+    });
+  });
+
+  describe('account routes', () => {
+    const consoleId = 'https://console.test/client.json';
+    const credential = { secret: 's' };
+
+    async function metadataOf(s: HttpTestServer): Promise<Record<string, unknown>> {
+      const challenge = await s.request({
+        method: 'POST',
+        path: '/mcp',
+        headers: mcpHeaders('ping', {}),
+        body: '{"jsonrpc":"2.0","id":1,"method":"ping"}',
+      });
+      const res = await s.request({
+        path: metadataPathFromChallenge(challenge.headers['www-authenticate']),
+      });
+      return JSON.parse(res.body) as Record<string, unknown>;
+    }
+
+    it('publishes the endpoint and the account scope, but never advertises the scope', async () => {
+      const s = await start({ account: { consoleClientId: consoleId } });
+      const meta = await metadataOf(s);
+      expect(meta['orrery_account_endpoint']).toBe('https://orrery.test/account/link');
+      expect(meta['asterism_scopes']).toContainEqual({
+        name: 'account',
+        description: expect.any(String) as string,
+      });
+      expect(meta['scopes_supported']).toEqual(['fake.read', 'fake.write', 'offline_access']);
+    });
+
+    it('publishes nothing and serves no account routes when off', async () => {
+      const s = await start();
+      const meta = await metadataOf(s);
+      expect(meta['orrery_account_endpoint']).toBeUndefined();
+      expect(JSON.stringify(meta['asterism_scopes'])).not.toContain('account');
+      const token = s.issue({ sub: 'u1', scopes: ['account'], actor: consoleId });
+      const res = await s.request({
+        path: '/account/link',
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(res.status).toBe(404);
+    });
+
+    it('reports link status and revokes for a console-delegated token', async () => {
+      const credentials = new FakeCredentialStore();
+      const s = await start({ account: { consoleClientId: consoleId }, credentials });
+      const token = s.issue({ sub: 'u1', scopes: ['account'], actor: consoleId });
+      const auth = { authorization: `Bearer ${token}` };
+
+      const before = await s.request({ path: '/account/link', headers: auth });
+      expect(before.status).toBe(200);
+      expect(JSON.parse(before.body)).toEqual({ linked: false });
+
+      await credentials.put('u1', credential);
+      const after = await s.request({ path: '/account/link', headers: auth });
+      expect(after.status).toBe(200);
+      expect(JSON.parse(after.body)).toMatchObject({ linked: true, label: 'Fake' });
+
+      const revoked = await s.request({
+        method: 'POST',
+        path: '/account/link/revoke',
+        headers: auth,
+      });
+      expect(revoked.status).toBe(200);
+      expect(JSON.parse(revoked.body)).toMatchObject({ revoked: true });
+      expect(await credentials.get('u1')).toBeUndefined();
+    });
+
+    it('refuses a direct token that carries the account scope', async () => {
+      const s = await start({ account: { consoleClientId: consoleId } });
+      const token = s.issue({ sub: 'u1', scopes: ['account'] });
+      const res = await s.request({
+        path: '/account/link',
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(res.status).toBe(403);
+    });
+
+    it('refuses a console-delegated token at /mcp, as production does', async () => {
+      const s = await start({ account: { consoleClientId: consoleId } });
+      const token = s.issue({ sub: 'u1', scopes: ['fake.read'], actor: consoleId });
+      const res = await s.callTool('who', {}, { token });
+      expect(res.status).toBe(401);
+      expect(res.outcome).toMatchObject({
+        kind: 'protocol-error',
+        raw: { error: 'invalid_token' },
+      });
+    });
+
+    it('refuses a delegated token from another actor', async () => {
+      const s = await start({ account: { consoleClientId: consoleId } });
+      const token = s.issue({ sub: 'u1', scopes: ['account'], actor: 'https://evil.test/c.json' });
+      const res = await s.request({
+        path: '/account/link',
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(res.status).toBe(403);
     });
   });
 

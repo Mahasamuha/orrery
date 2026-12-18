@@ -6,6 +6,7 @@ import type { Verifier } from '@mahasamuha/asterism-verify';
 import { FastMCP, requireScopes } from '@prefecthq/fastmcp-ts/server';
 import type { RemoteAuthProvider, TokenVerifier, ToolConfig } from '@prefecthq/fastmcp-ts/server';
 import type { StandardSchemaV1 } from '@standard-schema/spec';
+import { accountEndpointUrl, createAccountRoutes } from './account/routes.js';
 import { createAsterismAuth } from './auth/asterism.js';
 import { createToolHandler } from './boundary.js';
 import type { BoundaryDeps, BoundaryTool } from './boundary.js';
@@ -34,6 +35,14 @@ export interface LinkDeps {
   readonly flowTtlMs: number;
 }
 
+/** Everything the /account routes need beyond what the module server already has. */
+export interface AccountDeps {
+  /** Verifies the console's delegated token; must be built with `allowedActors: [consoleClientId]` and this module's audience. */
+  readonly verifier: Verifier;
+  /** The console's OAuth client id; the delegated token's actor must equal it. */
+  readonly consoleClientId: string;
+}
+
 /** Dependencies {@link buildModuleServer} needs besides the loaded module. */
 export interface ModuleServerDeps {
   /** This module's runtime config. */
@@ -48,6 +57,8 @@ export interface ModuleServerDeps {
   readonly linkIssuer: LinkIssuer;
   /** When set, the /link routes are served; otherwise GET /link answers 501. */
   readonly link?: LinkDeps;
+  /** When set, the /account routes are served (the console's view of the user's link); otherwise nothing is registered. */
+  readonly account?: AccountDeps;
   /** Override token verification (tests). Default: createAsterismAuth({...}) for this module's audience. */
   readonly auth?: TokenVerifier | RemoteAuthProvider<TokenVerifier>;
   /** Server version reported to MCP clients. Default `0.0.0`. */
@@ -71,6 +82,11 @@ export interface ModuleServer<B = unknown> {
    * configured and the module implements `startLink`. Pass it to `listenModule` as `linkUrl`.
    */
   readonly linkUrl?: string;
+  /**
+   * The account endpoint URL to publish as `orrery_account_endpoint` in the metadata: set only
+   * when the account routes are registered. Pass it to `listenModule` as `accountEndpoint`.
+   */
+  readonly accountEndpoint?: string;
 }
 
 const DEFAULT_VERSION = '0.0.0';
@@ -180,6 +196,21 @@ export function buildModuleServer<B>(
     );
   }
 
+  if (deps.account !== undefined) {
+    const { verifier, consoleClientId } = deps.account;
+    const routes = createAccountRoutes({
+      module,
+      credentials: deps.credentials,
+      verifier,
+      consoleClientId,
+      log,
+    });
+    for (const route of routes) {
+      server.customRoute({ path: route.path, methods: [...route.methods] }, route.handler);
+    }
+    log.info({ consoleClientId }, 'account routes enabled for the console client');
+  }
+
   const linkUrl =
     deps.link !== undefined && module.startLink !== undefined
       ? linkHookUrl(config.publicUrl)
@@ -190,5 +221,8 @@ export function buildModuleServer<B>(
     loaded,
     config,
     ...(linkUrl !== undefined ? { linkUrl } : {}),
+    ...(deps.account !== undefined
+      ? { accountEndpoint: accountEndpointUrl(config.publicUrl) }
+      : {}),
   };
 }

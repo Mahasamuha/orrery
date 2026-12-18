@@ -109,6 +109,8 @@ services:
       ORRERY_TASKS__TOKEN_TTL_DAYS:
       ORRERY_TASKS__IDENTITY_CLAIM:
       ORRERY_TASKS__IDENTITY_LINK_KEY:
+      # Optional: enables the account API for the Orrery console.
+      ORRERY_CONSOLE_URL:
     secrets:
       - valkey_tasks_password
       - tasks_seal_key

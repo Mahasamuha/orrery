@@ -147,6 +147,17 @@ export class TasksModule extends OrreryModule<VikunjaClient, typeof tasksSetting
     return { redirect };
   }
 
+  /**
+   * Label shown in the Orrery console. Reads the username stored at link time; credentials stored
+   * before it was recorded have none and get the generic label. Pure: no network calls.
+   */
+  override describeLink(credential: BackendCredential): string {
+    const username = credential.metadata?.['vikunjaUsername'];
+    return typeof username === 'string' && username !== ''
+      ? `Vikunja account ${username}`
+      : 'Vikunja account';
+  }
+
   override completeLink(ctx: LinkCompleteContext): Promise<BackendCredential> {
     return completeVikunjaLink(this.#settings, {
       params: ctx.params,

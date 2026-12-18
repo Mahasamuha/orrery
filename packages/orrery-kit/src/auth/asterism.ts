@@ -7,6 +7,7 @@ import { getOAuthProtectedResourceMetadataUrl } from '@modelcontextprotocol/serv
 import { VerificationUnavailableError, remoteAuth } from '@prefecthq/fastmcp-ts/server';
 import type { AccessToken, RemoteAuthProvider, TokenVerifier } from '@prefecthq/fastmcp-ts/server';
 
+import { ACCOUNT_SCOPE, ACCOUNT_SCOPE_DESCRIPTION } from '../account/routes.js';
 import type { OrreryUser, ScopeDefinition } from '../types.js';
 
 /** Maps an Asterism Principal onto fastmcp's AccessToken. `sub` is written last so claims can't override it. */
@@ -93,15 +94,28 @@ export function createAsterismAuth(opts: AsterismAuthOptions): RemoteAuthProvide
 /**
  * The `asterism_scopes` member added to the protected-resource metadata: scope names and
  * descriptions for Asterism's consent screen. `offline_access` is left out (it is not a module scope).
+ *
+ * With `includeAccountScope`, the kit's `account` scope is appended so Asterism lets the console
+ * request it. It belongs here and never in `scopes_supported` (see {@link createAsterismAuth}):
+ * Claude.ai requests every advertised scope, so advertising `account` there would put it in
+ * every Claude.ai token.
+ *
+ * @param scopes - The module's declared scopes.
+ * @param options - `includeAccountScope`: append the `account` scope. Default false.
  */
-export function asterismScopesMember(scopes: readonly ScopeDefinition[]): {
+export function asterismScopesMember(
+  scopes: readonly ScopeDefinition[],
+  options: { readonly includeAccountScope?: boolean } = {},
+): {
   asterism_scopes: { name: string; description: string }[];
 } {
-  return {
-    asterism_scopes: scopes
-      .filter((s) => s.name !== OFFLINE_ACCESS)
-      .map((s) => ({ name: s.name, description: s.description })),
-  };
+  const members = scopes
+    .filter((s) => s.name !== OFFLINE_ACCESS)
+    .map((s) => ({ name: s.name, description: s.description }));
+  if (options.includeAccountScope === true) {
+    members.push({ name: ACCOUNT_SCOPE, description: ACCOUNT_SCOPE_DESCRIPTION });
+  }
+  return { asterism_scopes: members };
 }
 
 /**

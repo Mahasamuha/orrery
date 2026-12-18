@@ -20,6 +20,11 @@ export interface IssueOptions {
   claims?: Record<string, unknown>;
   /** Default 3600. Zero or negative issues an already-expired token. */
   expiresInSeconds?: number;
+  /**
+   * Makes this a delegated (RFC 8693) token: `Principal.actor = { sub: actor }`. The fake rejects
+   * it with `actor_not_allowed` unless `FakeVerifierOptions.allowedActors` lists it.
+   */
+  actor?: string;
   /** Token `aud`. Default: the verifier's expected audience (a mismatch fails with invalid_audience). */
   audience?: string;
   /** Token `iss`. Default: the verifier's expected issuer (a mismatch fails with invalid_issuer). */
@@ -32,6 +37,12 @@ export interface FakeVerifierOptions {
   audience?: string;
   /** When set, verify() rejects tokens whose issuer differs, like the real verifier. */
   issuer?: string;
+  /**
+   * Actors (client ids) allowed on delegated tokens, like `VerifierConfig.allowedActors`. A token
+   * with an actor outside this list, or any actor when it is unset or empty, fails with
+   * `actor_not_allowed`.
+   */
+  allowedActors?: readonly string[];
 }
 
 /** Options for {@link FakeVerifier.confirmLink}. */
@@ -54,7 +65,7 @@ export const FAKE_LINK_COOKIE = 'fake-asterism-link';
  * It approximates the real verifier's outcomes, not its checks. Differences:
  * - An empty `sub` is accepted on purpose, so tests can exercise the boundary's handling of it.
  * - No `typ`, `nbf` or `iat` checks, no array-valued `aud` handling, no `client_id` check.
- * - Check order is signature (known token), issuer, expiry, audience; the real verifier may differ.
+ * - Check order is known token, issuer, expiry, audience, then actor (the real verifier validates the JWT before `act`).
  */
 export interface FakeVerifier extends Verifier {
   /** Returns an opaque token that this verifier will accept until it expires or is revoked. */
@@ -65,6 +76,13 @@ export interface FakeVerifier extends Verifier {
   failWith(reason: TokenValidationReason): void;
   /** Every token passed to verify(), in order. */
   readonly verifyCalls: readonly string[];
+  /**
+   * Returns a verifier over the same issued tokens, revocations, `failWith` and `verifyCalls` as
+   * this one, that accepts delegated tokens whose actor is in `actors` instead of this verifier's
+   * `allowedActors`. Use it to give one route (e.g. the account routes) a stricter or wider actor
+   * policy than the rest, as production does with separate verifiers.
+   */
+  withAllowedActors(actors: readonly string[]): Verifier;
   /** Returns a link-state string (the `?state=` Asterism's link hook receives) that `verifyLinkState` and `link.start` accept. */
   issueLinkState(opts: { sub: string }): string;
   /**
@@ -103,7 +121,56 @@ export function createFakeVerifier(expected: FakeVerifierOptions = {}): FakeVeri
     return Promise.resolve({ ...known });
   }
 
-  return {
+  function verifyWith(allowedActors: readonly string[]): Verifier['verify'] {
+    // eslint-disable-next-line @typescript-eslint/require-await
+    return async (token) => {
+      verifyCalls.push(token);
+      if (nextFailure !== undefined) {
+        const reason = nextFailure;
+        nextFailure = undefined;
+        throw new TokenValidationError(reason, `fake verifier forced failure: ${reason}`);
+      }
+      const entry = issued.get(token);
+      if (entry === undefined) {
+        throw new TokenValidationError(
+          'invalid_signature',
+          'fake verifier: unknown or revoked token',
+        );
+      }
+      if (expected.issuer !== undefined && entry.issuer !== expected.issuer) {
+        throw new TokenValidationError(
+          'invalid_issuer',
+          'fake verifier: token issuer does not match',
+        );
+      }
+      if (entry.principal.expiresAt.getTime() <= Date.now()) {
+        throw new TokenValidationError('expired', 'fake verifier: token expired');
+      }
+      if (expected.audience !== undefined && entry.audience !== expected.audience) {
+        throw new TokenValidationError(
+          'invalid_audience',
+          'fake verifier: token audience does not match this server',
+        );
+      }
+      const actor = entry.principal.actor?.sub;
+      if (actor !== undefined && !allowedActors.includes(actor)) {
+        throw new TokenValidationError(
+          'actor_not_allowed',
+          'fake verifier: token actor is not in allowedActors',
+        );
+      }
+      const { principal } = entry;
+      // Fresh copies per call, like the real verifier.
+      return {
+        ...principal,
+        ...(principal.actor !== undefined ? { actor: { ...principal.actor } } : {}),
+        scopes: [...principal.scopes],
+        claims: { ...principal.claims },
+      };
+    };
+  }
+
+  const fake: FakeVerifier = {
     verifyCalls,
     verifyLinkState,
     link: {
@@ -175,6 +242,7 @@ export function createFakeVerifier(expected: FakeVerifierOptions = {}): FakeVeri
           scopes: [...(opts.scopes ?? [])],
           expiresAt: new Date(Date.now() + (opts.expiresInSeconds ?? 3600) * 1000),
           claims: { ...opts.claims },
+          ...(opts.actor !== undefined ? { actor: { sub: opts.actor } } : {}),
         },
       });
       return token;
@@ -185,39 +253,10 @@ export function createFakeVerifier(expected: FakeVerifierOptions = {}): FakeVeri
     failWith(reason) {
       nextFailure = reason;
     },
-    // eslint-disable-next-line @typescript-eslint/require-await
-    async verify(token) {
-      verifyCalls.push(token);
-      if (nextFailure !== undefined) {
-        const reason = nextFailure;
-        nextFailure = undefined;
-        throw new TokenValidationError(reason, `fake verifier forced failure: ${reason}`);
-      }
-      const entry = issued.get(token);
-      if (entry === undefined) {
-        throw new TokenValidationError(
-          'invalid_signature',
-          'fake verifier: unknown or revoked token',
-        );
-      }
-      if (expected.issuer !== undefined && entry.issuer !== expected.issuer) {
-        throw new TokenValidationError(
-          'invalid_issuer',
-          'fake verifier: token issuer does not match',
-        );
-      }
-      if (entry.principal.expiresAt.getTime() <= Date.now()) {
-        throw new TokenValidationError('expired', 'fake verifier: token expired');
-      }
-      if (expected.audience !== undefined && entry.audience !== expected.audience) {
-        throw new TokenValidationError(
-          'invalid_audience',
-          'fake verifier: token audience does not match this server',
-        );
-      }
-      const { principal } = entry;
-      // Fresh copies per call, like the real verifier.
-      return { ...principal, scopes: [...principal.scopes], claims: { ...principal.claims } };
+    verify: verifyWith(expected.allowedActors ?? []),
+    withAllowedActors(actors) {
+      return { ...fake, verify: verifyWith(actors) };
     },
   };
+  return fake;
 }

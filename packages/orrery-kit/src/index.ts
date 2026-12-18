@@ -10,10 +10,11 @@ export { OrreryModule } from './module.js';
 export { OrreryTool } from './tool.js';
 export { defineModule, loadManifest, ManifestError } from './manifest.js';
 export type { LoadedModule, ModuleManifest } from './manifest.js';
+export { ACCOUNT_SCOPE, accountEndpointUrl, consoleClientId } from './account/routes.js';
 export { startOrrery } from './start.js';
 export type { RunningModule, RunningOrrery, StartOptions } from './start.js';
 export { buildModuleServer } from './server.js';
-export type { LinkDeps, ModuleServer, ModuleServerDeps } from './server.js';
+export type { AccountDeps, LinkDeps, ModuleServer, ModuleServerDeps } from './server.js';
 export {
   createAsterismAuth,
   createAsterismTokenVerifier,
