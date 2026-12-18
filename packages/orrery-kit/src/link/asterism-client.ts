@@ -52,7 +52,8 @@ export interface AsterismClientOptions {
   readonly timeoutMs?: number;
 }
 
-interface Endpoints {
+/** Discovered Asterism endpoints. @internal */
+export interface Endpoints {
   readonly authorization: string;
   readonly token: string;
 }
@@ -84,12 +85,18 @@ export function metadataUrl(issuer: string): string {
 }
 
 /**
- * Creates an Asterism client. Endpoints are discovered lazily from the issuer's RFC 8414 metadata
- * and cached (failures are not); they must be https, or loopback http.
+ * Lazy, cached RFC 8414 discovery of the Asterism authorization and token endpoints (failures are
+ * not cached). Shared by the public-client and confidential-client adapters.
+ *
+ * @internal
  */
-export function createAsterismClient(opts: AsterismClientOptions): AsterismClient {
-  const doFetch = opts.fetch ?? fetch;
-  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+export function createEndpointDiscovery(opts: {
+  readonly issuer: string;
+  readonly fetch: typeof fetch;
+  readonly timeoutMs: number;
+}): () => Promise<Endpoints> {
+  const doFetch = opts.fetch;
+  const timeoutMs = opts.timeoutMs;
   let cached: Promise<Endpoints> | undefined;
 
   async function discover(): Promise<Endpoints> {
@@ -119,6 +126,18 @@ export function createAsterismClient(opts: AsterismClientOptions): AsterismClien
     }
     return cached;
   }
+
+  return endpoints;
+}
+
+/**
+ * Creates an Asterism client. Endpoints are discovered lazily from the issuer's RFC 8414 metadata
+ * and cached (failures are not); they must be https, or loopback http.
+ */
+export function createAsterismClient(opts: AsterismClientOptions): AsterismClient {
+  const doFetch = opts.fetch ?? fetch;
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const endpoints = createEndpointDiscovery({ issuer: opts.issuer, fetch: doFetch, timeoutMs });
 
   return {
     async authorizeUrl(p) {

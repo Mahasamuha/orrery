@@ -64,3 +64,19 @@ export {
 } from './crypto/keys.js';
 export type { SealKeyPair } from './crypto/types.js';
 export type { LoadKeyOptions } from './crypto/keys.js';
+export {
+  AsterismOAuthError,
+  createAsterismOAuthClient,
+  loadPrivateKeyPem,
+} from './auth/asterism-oauth.js';
+export type {
+  AsterismOAuthClient,
+  AsterismOAuthClientOptions,
+  LoadedSigningKey,
+  PublicSigningJwk,
+  OAuthAuthorizeParams,
+  OAuthExchangeCodeParams,
+  OAuthRefreshParams,
+  OAuthTokenExchangeParams,
+  TokenSet,
+} from './auth/asterism-oauth.js';
