@@ -186,8 +186,10 @@ It creates `infra/deploy/secrets/` (mode 700, gitignored) and fills it in:
 | `valkey_traefik.password` | Traefik's Valkey user (read-only on `traefik/*`).                           |
 | `valkey_routing.password` | The user `routes.sh` and Valkey's health check use.                         |
 | `valkey_tasks.password`   | The `tasks` worker's own Valkey user.                                       |
+| `valkey_console.password` | The `console` Valkey user, for the optional console (see below).            |
 | `tasks.seal.key`          | The module's X25519 seal private key, made by `orrery-keygen` in the image. |
-| `users.acl`               | Valkey's ACL file, rendered from the three passwords (hashes only).         |
+| `console_private_key.pem` | An EC P-256 signing key, used only by the optional console.                 |
+| `users.acl`               | Valkey's ACL file, rendered from the four passwords (hashes only).          |
 
 Things to know:
 
@@ -195,6 +197,7 @@ Things to know:
 - **Ownership.** The worker runs as uid 1000 and Docker file secrets keep the host file's owner and mode. If you are not uid 1000, the script prints a `sudo chown 1000:1000 ...` command for the worker's two files (`valkey_tasks.password` and `tasks.seal.key`). Run it before starting.
 - **Idempotent.** Existing files are kept ("kept" in the output) and `users.acl` is rendered again each run. To rotate a password, delete its file and run the script again, then recreate the containers.
 - There is deliberately no Valkey admin user in this setup.
+- **The `console` user** can run `HGETALL` on exactly one key, the module registry `orrery/modules` (below), and nothing else. It has no `SCAN`, so it cannot even list other key names. Only the optional Orrery console uses it; you can ignore it otherwise.
 
 ## Start
 
@@ -207,6 +210,8 @@ docker compose up -d
 ```
 
 `routes.sh tasks` writes the router and health-check keys for `tasks.<ORRERY_DOMAIN>` into Valkey, and Traefik picks them up within a few seconds. `--show` lists everything under `traefik/`: the router (`Host(...)` rule, service, entry point), the health check, and the worker's registration under `services/tasks/loadbalancer/servers/<workerId>/url` once it is up. `./routes.sh --remove tasks` deletes the router and health check; worker registrations are the worker's own and are not touched.
+
+`routes.sh` also maintains the module registry, a Valkey hash `orrery/modules` with one field per module (`tasks`) whose value is the module's RFC 9728 metadata URL (`https://tasks.<ORRERY_DOMAIN>/.well-known/oauth-protected-resource/mcp`). `routes.sh <module>` sets the field, `--remove` deletes it, and `--show` prints it after the `traefik/` keys. It exists so the optional Orrery console can discover modules through the `console` user without being able to scan the key space.
 
 Check that it is healthy:
 

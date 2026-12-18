@@ -10,6 +10,7 @@ Run:
 
 - `gen-acl.sh` creates `.env` (random passwords) if missing, then renders `users.acl` and `traefik.yml` (both gitignored;
   Traefik reads Valkey credentials from the static file only, since file and env sources are mutually exclusive).
+- `gen-acl.sh` also adds a `console` user (`VALKEY_CONSOLE_PASSWORD`; appended to an existing `.env`): `HGETALL` on the `orrery/modules` hash only. `check-routing.sh` verifies it is refused `SCAN`, other keys and writes.
 - The `admin` ACL user has all keys/commands (spike only). Proxy listens on `127.0.0.1:18080` only; Valkey is published on `127.0.0.1:${ORRERY_VALKEY_PORT:-16379}` only (for the integration tests).
 
 Teardown: `docker compose down -v`

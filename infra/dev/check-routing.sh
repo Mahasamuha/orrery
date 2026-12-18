@@ -14,6 +14,7 @@ vk() { local u=$1 p=$2; shift 2; docker compose exec -T valkey valkey-cli --user
 adm() { vk admin "$VALKEY_ADMIN_PASSWORD" "$@"; }
 tsk() { vk mod-tasks "$VALKEY_MOD_TASKS_PASSWORD" "$@"; }
 trf() { vk traefik "$VALKEY_TRAEFIK_PASSWORD" "$@"; }
+con() { vk console "$VALKEY_CONSOLE_PASSWORD" "$@"; }
 now_ms() { echo $(( $(date +%s%N) / 1000000 )); }
 report() { # status number text
   echo "$1 [$2] $3"; [[ $1 == FAIL ]] && FAILS=$((FAILS+1)); return 0
@@ -130,6 +131,15 @@ acl tsk NOPERM "mod-tasks SET router rule" SET traefik/http/routers/tasks/rule '
 acl tsk OK "mod-tasks SET tasks:foo" SET tasks:foo bar
 acl tsk OK "mod-tasks SET own server key" SET "$SK/worker-9/url" http://worker-9:80
 tsk DEL "$SK/worker-9/url" tasks:foo >/dev/null
+# console: reads only the module registry hash
+adm HSET orrery/modules check-routing "https://check-routing.mcp.test/.well-known/oauth-protected-resource/mcp" >/dev/null
+out=$(con HGETALL orrery/modules 2>&1 || true)
+[[ $out == *check-routing* ]] && report PASS 6 "console HGETALL orrery/modules -> registry" || report FAIL 6 "console HGETALL orrery/modules expected the registry, got: $out"
+acl con NOPERM "console SCAN" SCAN 0
+acl con NOPERM "console GET traefik/ key" GET "traefik/http/routers/tasks/rule"
+acl con NOPERM "console HSET orrery/modules" HSET orrery/modules x y
+acl con NOPERM "console HGETALL other key" HGETALL "$SK/worker-1/url"
+adm HDEL orrery/modules check-routing >/dev/null
 
 # ---- 7
 adm ACL SETUSER traefik resetkeys '~traefik/http/routers/*' '~traefik/http/services/*' >/dev/null
