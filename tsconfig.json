@@ -1,8 +1,17 @@
 {
   "files": [],
   "references": [
-    { "path": "packages/orrery-kit" },
-    { "path": "modules/tasks" },
-    { "path": "apps/worker" }
+    {
+      "path": "packages/orrery-kit"
+    },
+    {
+      "path": "modules/tasks"
+    },
+    {
+      "path": "apps/worker"
+    },
+    {
+      "path": "apps/console"
+    }
   ]
 }
