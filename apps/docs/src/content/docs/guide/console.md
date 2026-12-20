@@ -50,7 +50,7 @@ Like the worker, the console lists every problem in one startup error and never 
 
 ## Deploying
 
-The console image is `mahasamuha/orrery-console`, built by the same kind of workflow as the worker's, with the same tags. Compose runs it only under the `console` profile. You need the [stack from Deploying](/orrery/guide/deploying/) running first, and `setup.sh` already run (it creates the console's signing key and Valkey user).
+The console image is `mahasamuha/orrery-console`, built by the same kind of workflow as the worker's, with the same tags. Compose runs it only under the `console` profile. You need the [stack from Deploying](/orrery/guide/deploying/) running first, and `setup.sh` already run (it creates the console's signing key and Valkey user). If the stack was set up before the console existed, do [Upgrading an existing deployment](#upgrading-an-existing-deployment) first.
 
 1. **Enable it.** In `infra/deploy/.env`, set the console's public URL and the profile:
 
@@ -82,6 +82,22 @@ The console image is `mahasamuha/orrery-console`, built by the same kind of work
 5. **Restart the workers** so they pick up `ORRERY_CONSOLE_URL` (`docker compose up -d` recreates `tasks` when the variable changed). The module's metadata now lists the `account` scope in `asterism_scopes` and an `orrery_account_endpoint`. Asterism holds changed metadata until an operator accepts it, so accept the change on the resource server's page.
 
 6. **Sign in.** Users open the console URL, sign in through Asterism, and approve the console on the consent page.
+
+### Upgrading an existing deployment
+
+A stack set up before the console existed has no console secrets, no `console` Valkey user and an empty module registry. Do this once, from `infra/deploy/` with the updated files checked out, before step 1 above:
+
+1. **Run `./setup.sh` again.** It keeps every existing secret, creates `valkey_console.password` and `console_private_key.pem`, and renders `users.acl` again with the `console` user.
+2. **Fix ownership.** If you are not uid 1000, run the `sudo chown 1000:1000 ...` command the script prints. It now lists the console's two files as well as the worker's.
+3. **Restart Valkey** so it reads the new `users.acl`. Valkey only loads the ACL file at start, and the stack has no admin user to run `ACL LOAD`. Data persists in the `valkey-data` volume. Expect a short outage; afterwards check `docker compose ps` shows the worker healthy again.
+
+   ```sh
+   docker compose restart valkey
+   ```
+
+4. **Fill the module registry.** Run `./routes.sh <module>` for every module already deployed, for example `./routes.sh tasks`. Existing routes are rewritten unchanged and the registry entry is added. `./routes.sh --show` should list the module under `orrery/modules`. Skipping this leaves the console showing "No modules are registered."
+
+Then continue with step 1.
 
 Local development has one limit: Asterism only accepts an https client ID, so a console on `http://localhost` cannot sign in against a real Asterism. It starts and serves its pages, and its tests run, but the sign-in round trip needs an https origin.
 

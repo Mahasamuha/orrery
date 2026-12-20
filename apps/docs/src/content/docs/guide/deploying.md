@@ -194,7 +194,7 @@ It creates `infra/deploy/secrets/` (mode 700, gitignored) and fills it in:
 Things to know:
 
 - **Back up `tasks.seal.key`.** Every stored Vikunja credential is sealed to it. If it is lost, no credential can be read and every user has to link again. It never leaves the host and nothing logs it. The script prints its fingerprint when it makes the key; note that down to recognise it later.
-- **Ownership.** The worker runs as uid 1000 and Docker file secrets keep the host file's owner and mode. If you are not uid 1000, the script prints a `sudo chown 1000:1000 ...` command for the worker's two files (`valkey_tasks.password` and `tasks.seal.key`). Run it before starting.
+- **Ownership.** The worker runs as uid 1000 and Docker file secrets keep the host file's owner and mode. If you are not uid 1000, the script prints a `sudo chown 1000:1000 ...` command for the worker's two files (`valkey_tasks.password` and `tasks.seal.key`) and the console's two (`valkey_console.password` and `console_private_key.pem`; they only matter if you run the console). Run it before starting.
 - **Idempotent.** Existing files are kept ("kept" in the output) and `users.acl` is rendered again each run. To rotate a password, delete its file and run the script again, then recreate the containers.
 - There is deliberately no Valkey admin user in this setup.
 - **The `console` user** can run `HGETALL` on exactly one key, the module registry `orrery/modules` (below), and nothing else. It has no `SCAN`, so it cannot even list other key names. Only the optional Orrery console uses it; you can ignore it otherwise.
