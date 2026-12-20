@@ -10,7 +10,14 @@ export { OrreryModule } from './module.js';
 export { OrreryTool } from './tool.js';
 export { defineModule, loadManifest, ManifestError } from './manifest.js';
 export type { LoadedModule, ModuleManifest } from './manifest.js';
-export { ACCOUNT_SCOPE, accountEndpointUrl, consoleClientId } from './account/routes.js';
+export {
+  ACCOUNT_LINK_PATH,
+  ACCOUNT_REVOKE_PATH,
+  ACCOUNT_SCOPE,
+  accountEndpointUrl,
+  consoleClientId,
+} from './account/routes.js';
+export { escapeHtml } from './link/pages.js';
 export { startOrrery } from './start.js';
 export type { RunningModule, RunningOrrery, StartOptions } from './start.js';
 export { buildModuleServer } from './server.js';
@@ -64,3 +71,19 @@ export {
 } from './crypto/keys.js';
 export type { SealKeyPair } from './crypto/types.js';
 export type { LoadKeyOptions } from './crypto/keys.js';
+export {
+  AsterismOAuthError,
+  createAsterismOAuthClient,
+  loadPrivateKeyPem,
+} from './auth/asterism-oauth.js';
+export type {
+  AsterismOAuthClient,
+  AsterismOAuthClientOptions,
+  LoadedSigningKey,
+  PublicSigningJwk,
+  OAuthAuthorizeParams,
+  OAuthExchangeCodeParams,
+  OAuthRefreshParams,
+  OAuthTokenExchangeParams,
+  TokenSet,
+} from './auth/asterism-oauth.js';

@@ -1,0 +1,21 @@
+{
+  "name": "@mahasamuha/orrery-console",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@mahasamuha/asterism-verify": "^0.5.0",
+    "@mahasamuha/orrery-kit": "workspace:*",
+    "@mahasamuha/theme": "^0.2.0",
+    "express": "^5.1.0",
+    "pino": "^10.4.0",
+    "redis": "^6.4.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.3"
+  }
+}

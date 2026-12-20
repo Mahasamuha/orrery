@@ -18,7 +18,9 @@ export const ACCOUNT_SCOPE = 'account';
 /** Description published for ACCOUNT_SCOPE in asterism_scopes. */
 export const ACCOUNT_SCOPE_DESCRIPTION =
   'See and remove your linked account, through the Orrery console';
+/** Path of the link-status route, on the module's public origin. */
 export const ACCOUNT_LINK_PATH = '/account/link';
+/** Path of the unlink route, on the module's public origin. */
 export const ACCOUNT_REVOKE_PATH = '/account/link/revoke';
 
 /** `<public origin>/account/link`: published as `orrery_account_endpoint` in the module's metadata. */

@@ -33,6 +33,31 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.19.4)(vite@8.4.2(@types/node@24.19.4)(yaml@2.9.1))
 
+  apps/console:
+    dependencies:
+      '@mahasamuha/asterism-verify':
+        specifier: ^0.5.0
+        version: 0.5.0(express@5.3.0)
+      '@mahasamuha/orrery-kit':
+        specifier: workspace:*
+        version: link:../../packages/orrery-kit
+      '@mahasamuha/theme':
+        specifier: ^0.2.0
+        version: 0.2.0
+      express:
+        specifier: ^5.1.0
+        version: 5.3.0
+      pino:
+        specifier: ^10.4.0
+        version: 10.4.0
+      redis:
+        specifier: ^6.4.0
+        version: 6.4.0(@opentelemetry/api@1.10.0)
+    devDependencies:
+      '@types/express':
+        specifier: ^5.0.3
+        version: 5.0.6
+
   apps/docs:
     dependencies:
       '@astrojs/starlight':
@@ -99,6 +124,9 @@ importers:
       '@standard-schema/spec':
         specifier: ^1.1.0
         version: 1.1.0
+      jose:
+        specifier: ^6.3.0
+        version: 6.3.0
       libsodium-wrappers:
         specifier: ^0.8.4
         version: 0.8.4
